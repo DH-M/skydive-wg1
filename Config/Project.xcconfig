@@ -1,0 +1,4 @@
+PROBE_BUNDLE_ID = com.raynan.celluse.wg1
+PROBE_TEAM =
+#include? "Local.xcconfig"
+
