@@ -15,20 +15,36 @@ import Vision
 import PlayProxy
 
 
-/// WG1 starts a loopback-only peer after confirming the external VPN route.
+/// Direct mode leaves all system VPN settings alone.
 @MainActor
 final class ExternalLoopbackConnection {
     enum Status { case connected, disconnected }
     enum Failure: Error { case loopbackUnavailable, listener }
     private var stopping: Task<Void,Never>?
     private var baseline = (0,0)
+    private(set) var path: WG2Path = .direct
+    private(set) var checkResult = "未测试"
     func summary() async -> String {
+        if path == .direct { return "Wi-Fi 直连 · 未启动回环服务" }
         let now = await PlayProxy.shared.snapshot()
         return "本次回环：收到 UDP 数据包 \(now.0 - baseline.0)，已提交回送的 IPv4 数据包 \(now.1 - baseline.1)。"
     }
     private(set) var status: Status = .disconnected
 
     func connect(peer: String) async throws {
+        let selected = WG2Path.saved
+        status = .disconnected
+        path = selected
+        checkResult = "未验证"
+        await stopping?.value
+        try Task.checkCancellation()
+        if selected == .direct {
+            await PlayProxy.shared.stopLoopback()
+            try Task.checkCancellation()
+            checkResult = "直连 · 不使用回环"
+            status = .connected
+            return
+        }
         guard let route = try? ConnectionRoute(mode: .localVPN, peer: peer) else {
             status = .disconnected
             throw Failure.loopbackUnavailable
@@ -42,6 +58,7 @@ final class ExternalLoopbackConnection {
                 baseline = await PlayProxy.shared.snapshot()
                 do { try await PlayProxy.shared.startLoopback() }
                 catch { throw Failure.listener }
+                checkResult = try await WG2LoopTest.check() ? "回环实测通过" : "未收到回环测试包，继续验证手机"
                 status = .connected
                 return
             }
@@ -271,7 +288,14 @@ final class ProbeModel {
         (!extendedRun || (continuedWork.running && ProcessInfo.processInfo.systemUptime - runStartedAt <= 25))
     }
 
-    var routeMode: ConnectionRoute.Mode = .localVPN
+    var routeMode: ConnectionRoute.Mode = WG2Path.saved.mode
+    private(set) var wgFrameCount = 0
+    private(set) var wgMaxGap = 0.0
+    @ObservationIgnored private var wgLastFrame: TimeInterval?
+    var wgFrameStats: String {
+        guard wgFrameCount > 1 else { return "本次画面：\(wgFrameCount) 帧" }
+        return "本次画面：\(wgFrameCount) 帧 · 最长间隔 \(Int(wgMaxGap * 1000)) ms"
+    }
     var vpnPeer = "10.7.0.1"
     private(set) var routeSnapshot = RouteDiagnostics.Snapshot(mode: .localVPN)
     private(set) var routeMessage = "请开启WireGuard 的 SideStore 隧道（10.7.0.1），并保持 Wi-Fi 开启以便发现设备。"
@@ -353,8 +377,15 @@ final class ProbeModel {
     }
 
     func prepare() async {
-        guard !initialized else { return }
-        routeMode = .localVPN
+        let next = WG2Path.saved.mode
+        if initialized && routeMode == next { return }
+        if initialized {
+            await availability.stop()
+            client = nil
+            initialized = false
+            devices = []
+        }
+        routeMode = next
         vpnPeer = "10.7.0.1"
         await configureClient()
     }
@@ -373,7 +404,7 @@ final class ProbeModel {
             let native = RoutedNativeClient.wrap(try NativeSessionClient.deviceHubLive(probeScreenshots: true),
                 route: route, diagnostics: routeRecorder)
             let configuration = try DeviceHubTransportConfiguration(
-                controllerDisplayName: "Skydive WG1", controllerModel: "Mac17,7",
+                controllerDisplayName: "Skydive WG2", controllerModel: "Mac17,7",
                 remoteTargetPolicy: .authenticatedDevices)
             let persistence = PairingPersistenceClient.live(
                 descriptor: .pairingVault(service: "\(Bundle.main.bundleIdentifier ?? "PhoneProbe").pairing"))
@@ -381,7 +412,7 @@ final class ProbeModel {
                 diagnostics: diagnostics.recorder, pairingPersistence: persistence)
             devices = try await client!.pairedDevices()
             initialized = true
-            message = "请保持WireGuard 的 SideStore 隧道开启，已保存的配对将通过所选路由验证。"
+            message = WG2Path.saved.hint
             await refreshRouteDiagnostics()
             startDiscovery()
         } catch {
@@ -585,6 +616,12 @@ final class ProbeModel {
                               self.evidence.generation == generation,
                               frame.metadata.generation.rawValue == opened.id.rawValue else { return }
                         self.previousFrameTime = self.latestFrame?.metadata.receivedAt ?? .distantPast
+                        let tick = ProcessInfo.processInfo.systemUptime
+                        if let previous = self.wgLastFrame {
+                            self.wgMaxGap = max(self.wgMaxGap, tick - previous)
+                        }
+                        self.wgLastFrame = tick
+                        self.wgFrameCount += 1
                         self.latestFrame = frame
                         self.liveFrameSignal?.yield(())
                         self.receivedFrameCount += 1
@@ -876,6 +913,9 @@ final class ProbeModel {
         backgroundFrameTimings = []
         backgroundStartedAt = nil
         receivedFrameCount = 0
+        wgFrameCount = 0
+        wgMaxGap = 0
+        wgLastFrame = nil
         calculator = CalculatorEvidence()
         sequence = SequenceEvidence()
         sequenceGate = SelectedSequenceGate(mode: .transportOnly)

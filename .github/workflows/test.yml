@@ -1,4 +1,4 @@
-name: WG1
+name: WG2
 on: workflow_dispatch
 permissions:
   contents: read
@@ -26,8 +26,7 @@ jobs:
         run: sed '/^swift test/,$d' Scripts/build-macos.sh > Scripts/wg-build.sh && bash Scripts/wg-build.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: WG1
+          name: WG2
           path: .build/cell-use-demo-unsigned.ipa
           if-no-files-found: error
           retention-days: 3
-

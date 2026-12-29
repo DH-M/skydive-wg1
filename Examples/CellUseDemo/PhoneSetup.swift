@@ -14,6 +14,8 @@ struct PhoneSetup: View {
     @State private var openSettings = false
     @State private var retryPair = false
     @State private var tools = false
+    @State private var selectedPath = WG2Path.saved
+    @State private var wgReport = ""
 
     enum Stage {
         case welcome, starting, pair, pairing, choose, finding, ready, failed
@@ -81,6 +83,20 @@ struct PhoneSetup: View {
                     Text(detail).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                 }.multilineTextAlignment(.center)
                 if busy && !(stage == .pairing && model.pairingCode != nil) { ProgressView().accessibilityLabel(title) }
+                if stage == .welcome || stage == .failed || stage == .pair {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("手机控制路径").font(.headline)
+                        Picker("手机控制路径", selection: $selectedPath) {
+                            ForEach(WG2Path.allCases) { path in
+                                Text(path.title).tag(path)
+                            }
+                        }.pickerStyle(.segmented)
+                        Text(selectedPath.hint).font(.footnote).foregroundStyle(.secondary)
+                    }.card()
+                }
+                if !wgReport.isEmpty && (stage == .failed || stage == .ready) {
+                    Text(wgReport).font(.footnote).textSelection(.enabled).card()
+                }
                 instructions
             }.padding(.horizontal,24).padding(.vertical,20).frame(maxWidth:.infinity)
         }
@@ -91,7 +107,7 @@ struct PhoneSetup: View {
                     .padding(.horizontal,24).padding(.vertical,12)
             }
         }
-        .navigationTitle("手机设置 · WG1").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("手机设置 · WG2").navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement:.cancellationAction) {
                 Button(busy || stage == .choose ? "取消" : "关闭") {
@@ -143,7 +159,7 @@ struct PhoneSetup: View {
         case .welcome, .starting:
             VStack(spacing:18) {
                 item("network","本地网络","点「允许」，让 Skydive 能找到这台 iPhone。")
-                item("shield","外部回环 VPN","Skydive 不再自带隧道。请先开启 WireGuard 的 SideStore 隧道。此测试版会在本机启动回环服务。")
+                item("lock.shield","独立配对","请在开发者模式中选择 Skydive WG2。WG1 的配对无需删除。")
             }.card()
         case .pair, .pairing:
             if let code = model.pairingCode, stage == .pairing {
@@ -153,7 +169,7 @@ struct PhoneSetup: View {
             }
             VStack(spacing:18) {
                 item("1.circle.fill","打开「设置」","前往「隐私与安全性」→「开发者模式」。")
-                item("2.circle.fill","点「与 Skydive 配对」","如有提示，请先输入 iPhone 密码。")
+                item("2.circle.fill","选择「Skydive WG2」","如有提示，请先输入 iPhone 密码。")
                 item("3.circle.fill","输入 Skydive 的六位配对码","配对后返回 Skydive。若忘记配对码，切换回来重新查看。")
             }.card()
             if stage == .pairing && model.pairingCode != nil {
@@ -193,11 +209,16 @@ struct PhoneSetup: View {
     @ViewBuilder private var buttons: some View {
         switch stage {
         case .welcome: primary(returning ? "重新连接" : "继续") { begin() }
-        case .pair: primary("开始配对") { pair() }
+        case .pair: primary("开始配对") {
+            if selectedPath == model.localConnection.path { pair() }
+            else { begin(forcePair:true) }
+        }
         case .ready: primary("完成") { dismiss() }
         case .failed:
             if openSettings { Button("打开 Skydive 设置") { UIApplication.shared.open(URL(string:UIApplication.openSettingsURLString)!) } }
-            primary(retryPair ? "重新配对" : "重试") { begin(forcePair:retryPair) }
+            primary(retryPair && selectedPath == model.localConnection.path ? "重新配对" : "重试") {
+                begin(forcePair:retryPair && selectedPath == model.localConnection.path)
+            }
         default: EmptyView()
         }
     }
@@ -217,6 +238,8 @@ struct PhoneSetup: View {
     }
 
     private func begin(forcePair:Bool = false) {
+        UserDefaults.standard.set(selectedPath.rawValue, forKey: WG2Path.key)
+        wgReport = ""
         stage = .starting
         openSettings = false
         retryPair = false
@@ -275,6 +298,7 @@ struct PhoneSetup: View {
         }
         do {
             try await model.waitForPhone(selected)
+            wgReport = "\(model.localConnection.path.title) · 已验证屏幕和触控\n\(model.localConnection.checkResult)\n\(model.wgFrameStats)"
             returning = true
             stage = .ready
             return
@@ -286,10 +310,14 @@ struct PhoneSetup: View {
         else if !model.devices.contains(where: { $0.id == selected.id && $0.reachability == .reachable }) {
             detail = "已配对的手机尚不可达。请检查 Wi-Fi 和本地网络权限。"
         } else { detail = "已发现手机，但未建立控制会话。" }
+        await model.refreshRouteDiagnostics()
         let counts = await model.localConnection.summary()
+        let event = model.routeSnapshot.events.last
+        let phase = [event?.operation, event?.outcome, event?.stage, event?.code].compactMap { $0 }.joined(separator: " · ")
+        wgReport = [model.localConnection.path.title, model.localConnection.checkResult, counts, phase, model.wgFrameStats].filter { !$0.isEmpty }.joined(separator:"\n")
         if model.hasSession || model.connecting { await model.stop() }
         guard !Task.isCancelled else { return }
-        explain(detail + "\n" + counts,settings:true)
+        explain(detail,settings:true)
     }
 
     private func fail(_ text:String,settings:Bool = false,pair:Bool = false) {
@@ -302,8 +330,8 @@ struct PhoneSetup: View {
         case .developerModeDisabled: fail("打开「设置」→「隐私与安全性」→「开发者模式」，将其开启并按重启提示操作。")
         case .deviceLocked: fail("请解锁这台 iPhone 后重试。")
         case .deviceBusy: fail("请先结束其他手机控制会话，再重试。")
-        case .developerImageUnavailable,.developerImageIncompatible:
-            fail("请将 iPhone 连接到 Mac 上的 Xcode 一次以准备控制，然后重试。")
+        case .developerImageUnavailable: fail("开发者镜像不可用。请先确认手机已挂载镜像，无需删除配对。")
+        case .developerImageIncompatible: fail("开发者镜像与当前系统不兼容。请检查镜像版本，无需删除配对。")
         case .needsPairing,.pairingTimedOut,.pairingRejected,.incorrectPairingCode,.corruptPairingRecord,.peerAuthenticationFailed:
             fail("请重新开始配对，在开发者模式中选择 Skydive 并输入最新配对码。",pair:true)
         case .decoderFailed,.mediaStalled: fail("请竖直握持并解锁这台 iPhone 后重试。")

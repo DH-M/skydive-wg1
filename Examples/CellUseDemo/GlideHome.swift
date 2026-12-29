@@ -349,7 +349,7 @@ private struct SkydiveSettings: View {
         do {
             try await model.restorePhone()
             try Task.checkCancellation()
-            screenCheck = "屏幕捕获正常。"
+            screenCheck = "屏幕捕获正常。\(model.localConnection.path.title) · \(model.localConnection.checkResult)"
         } catch {
             screenCheck = "无法连接，请检查「手机控制」后重试。"
         }
@@ -400,6 +400,11 @@ private struct SkydiveSettings: View {
                     } else if !launchDisabled {
                         Text("时钟、Spotify 和地图可无需搜索直接打开。可选的闹钟流程需要一个名为 Skydive Alarms 的可信快捷指令。")
                     }
+                }
+                Section("WG2 · 本地诊断") {
+                    Text(model.localConnection.path.title + " · " + model.localConnection.checkResult)
+                    Text(model.wgFrameStats).monospacedDigit()
+                    Text("帧间隔仅反映本机收到画面的节奏，含静止或后台等待时间，不代表互联网延迟。").font(.footnote).foregroundStyle(.secondary)
                 }
                 ReplyPreferences()
                 Section {
