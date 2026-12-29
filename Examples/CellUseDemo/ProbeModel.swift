@@ -15,12 +15,7 @@ import Vision
 import PlayProxy
 
 
-/// External loopback (Shadowrocket/LocalDevVPN) replaces the embedded
-/// packet-tunnel extension so a free Apple ID can sign the app: no Network
-/// Extension entitlement is requested and this type never starts a VPN.
-/// `connect` only verifies, via the existing VPNRouteCheck, that traffic to
-/// the loopback peer (10.7.0.1) already routes through a utun interface --
-/// the same check RoutedNativeClient applies before pairing/session traffic.
+/// WG1 starts a loopback-only peer after confirming the external VPN route.
 @MainActor
 final class ExternalLoopbackConnection {
     enum Status { case connected, disconnected }
@@ -55,8 +50,7 @@ final class ExternalLoopbackConnection {
         throw Failure.loopbackUnavailable
     }
 
-    /// Only forgets the verified state; the external VPN stays under the
-    /// user's control and is never stopped by this app.
+    /// Stop the peer without changing the system VPN configuration.
     func disconnect() {
         status = .disconnected
         stopping = Task { await PlayProxy.shared.stopLoopback() }
@@ -280,7 +274,7 @@ final class ProbeModel {
     var routeMode: ConnectionRoute.Mode = .localVPN
     var vpnPeer = "10.7.0.1"
     private(set) var routeSnapshot = RouteDiagnostics.Snapshot(mode: .localVPN)
-    private(set) var routeMessage = "请开启小火箭/LocalDevVPN 外部回环（10.7.0.1），并保持 Wi-Fi 开启以便发现设备。"
+    private(set) var routeMessage = "请开启WireGuard 的 SideStore 隧道（10.7.0.1），并保持 Wi-Fi 开启以便发现设备。"
     private(set) var applyingRoute = false
 
     struct TransportEvent: Encodable {
@@ -379,7 +373,7 @@ final class ProbeModel {
             let native = RoutedNativeClient.wrap(try NativeSessionClient.deviceHubLive(probeScreenshots: true),
                 route: route, diagnostics: routeRecorder)
             let configuration = try DeviceHubTransportConfiguration(
-                controllerDisplayName: "Skydive", controllerModel: "Mac17,7",
+                controllerDisplayName: "Skydive WG1", controllerModel: "Mac17,7",
                 remoteTargetPolicy: .authenticatedDevices)
             let persistence = PairingPersistenceClient.live(
                 descriptor: .pairingVault(service: "\(Bundle.main.bundleIdentifier ?? "PhoneProbe").pairing"))
@@ -387,7 +381,7 @@ final class ProbeModel {
                 diagnostics: diagnostics.recorder, pairingPersistence: persistence)
             devices = try await client!.pairedDevices()
             initialized = true
-            message = "请保持小火箭/LocalDevVPN 外部回环开启，已保存的配对将通过所选路由验证。"
+            message = "请保持WireGuard 的 SideStore 隧道开启，已保存的配对将通过所选路由验证。"
             await refreshRouteDiagnostics()
             startDiscovery()
         } catch {
@@ -398,7 +392,7 @@ final class ProbeModel {
     func applyRoute() async {
         guard !pairing, !connecting, !closing, !hasSession, !applyingRoute else { return }
         guard (try? ConnectionRoute(mode: routeMode, peer: vpnPeer)) != nil else {
-            routeMessage = "请输入 LocalDevVPN 的私有 IPv4 设备 IP，可选以 /32 结尾。"
+            routeMessage = "请输入 回环服务的私有 IPv4 设备 IP，可选以 /32 结尾。"
             return
         }
         applyingRoute = true
@@ -429,9 +423,9 @@ final class ProbeModel {
             switch snapshot.path {
             case .direct: routeMessage = "已选择 Wi-Fi 直连路由用于对比。"
             case .tunnel: routeMessage = "已检测到 VPN 路由，正在等待配对验证…"
-            case .localAddress: routeMessage = "那是接口地址。请使用 LocalDevVPN 的设备 IP，而不是隧道 IP。"
-            case .otherInterface: routeMessage = "流量未走 VPN。请开启小火箭/LocalDevVPN 并检查设备 IP。"
-            case .unavailable: routeMessage = "正在等待发现设备。请保持 Wi-Fi 和小火箭/LocalDevVPN 开启。"
+            case .localAddress: routeMessage = "那是接口地址。请使用 回环服务的设备 IP，而不是隧道 IP。"
+            case .otherInterface: routeMessage = "流量未走 VPN。请开启WireGuard 的 SideStore 隧道 并检查设备 IP。"
+            case .unavailable: routeMessage = "正在等待发现设备。请保持 Wi-Fi 和WireGuard 的 SideStore 隧道 开启。"
             }
         }
     }

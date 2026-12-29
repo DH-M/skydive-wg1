@@ -118,7 +118,7 @@ public actor PlayProxy {
             guard let startContinuation else { return }
             self.startContinuation = nil
             startContinuation.resume()
-        case .failed(let error):
+        case .waiting(let error), .failed(let error):
             if let startContinuation {
                 self.startContinuation = nil
                 listener.stateUpdateHandler = nil
@@ -195,7 +195,7 @@ public actor PlayProxy {
             case .writeToNetwork(let reply):
                 send(reply, over: connection, id: id)
             case .writeToTunnelV4(var packet, let session):
-                guard packet.count >= 20 else { return }
+                guard packet.count >= 20, packet[16..<20].elementsEqual([10,7,0,1]) else { return }
                 for index in 12..<16 {
                     packet.swapAt(index, index + 4)
                 }

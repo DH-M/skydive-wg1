@@ -121,7 +121,7 @@ struct GlideHome: View {
                 guard !Task.isCancelled else { return }
                 switch error as? GlideReconnectError {
                 case .pairing, .choose: setup = true
-                case .tunnel: problem = "Skydive 无法确认外部回环 VPN。请先开启小火箭/LocalDevVPN（10.7.0.1），再重试。"
+                case .tunnel: problem = "Skydive 无法确认外部回环 VPN。请先开启WireGuard 的 SideStore 隧道（10.7.0.1），再重试。"
                 case .network: problem = "请检查 Wi-Fi 和 Skydive 的本地网络权限，然后重试。"
                 case .portrait: problem = "请竖直握持 iPhone，再点「开始」。"
                 case .busy: problem = "手机控制正忙，请稍后重试。"

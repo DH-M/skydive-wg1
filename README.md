@@ -1,3 +1,13 @@
+# Skydive WG1 · 非官方实验版
+
+本分支单独安装，使用 WireGuard 的 SideStore 配置。启用该隧道后再打开手机设置，配对时选 Skydive WG1。连接失败时记录界面的阶段及数据包计数。计数仅表示本次尝试的本机数据流动，不能证明触控已就绪。不要公开配对码或密钥。
+
+手动运行 Actions 中的 WG1，下载未签名的 IPA。构建需要 Xcode 27。请勿将测试版用于敏感屏幕，遇到系统卡死请停止测试。原版说明和下载链接仅供参考。
+
+Based on [wznyun/skydive-ios](https://github.com/wznyun/skydive-ios/commit/e08ee0d) and [PlayProxy](https://github.com/PlayLoader/PlayProxy/tree/d9ed1e40551d1aed6fcf96032707bd6e7b9735db). WG1 changes and the combined work are provided under [AGPL-3.0](Vendor/PlayProxy/LICENSE). Original files retain their notices and licenses. Changes on 2026-12-29 include app identity, local responder integration, limited destination, startup handling, aggregate diagnostics and build workflow.
+
+---
+
 <div align="center">
 
 # 🪂 Skydive iOS 汉化版
