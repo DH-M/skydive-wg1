@@ -107,7 +107,7 @@ struct PhoneSetup: View {
                     .padding(.horizontal,24).padding(.vertical,12)
             }
         }
-        .navigationTitle("手机设置 · WG2").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("手机设置 · WG2.1").navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement:.cancellationAction) {
                 Button(busy || stage == .choose ? "取消" : "关闭") {
@@ -159,17 +159,23 @@ struct PhoneSetup: View {
         case .welcome, .starting:
             VStack(spacing:18) {
                 item("network","本地网络","点「允许」，让 Skydive 能找到这台 iPhone。")
-                item("lock.shield","独立配对","请在开发者模式中选择 Skydive WG2。WG1 的配对无需删除。")
+                item("lock.shield","独立配对","配对码上方会显示本次设备名。WG1 的配对无需删除。")
             }.card()
         case .pair, .pairing:
             if let code = model.pairingCode, stage == .pairing {
+                Text(model.pairHost).font(.headline.monospaced())
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    let left = max(0, 120 - Int(context.date.timeIntervalSince(model.pairStarted)))
+                    Text("\(model.pairWindow.running ? "后台任务已启动" : "请立即切换设置") · 应用超时还剩 \(left) 秒")
+                        .font(.caption).monospacedDigit()
+                }
                 Text(code).font(.system(size:40,weight:.bold,design:.monospaced))
                     .tracking(4).minimumScaleFactor(0.65).lineLimit(1)
                     .foregroundStyle(.blue).privacySensitive().card()
             }
             VStack(spacing:18) {
                 item("1.circle.fill","打开「设置」","前往「隐私与安全性」→「开发者模式」。")
-                item("2.circle.fill","选择「Skydive WG2」","如有提示，请先输入 iPhone 密码。")
+                item("2.circle.fill","选择「\(model.pairHost)」","如有提示，请先输入 iPhone 密码。")
                 item("3.circle.fill","输入 Skydive 的六位配对码","配对后返回 Skydive。若忘记配对码，切换回来重新查看。")
             }.card()
             if stage == .pairing && model.pairingCode != nil {
@@ -269,11 +275,13 @@ struct PhoneSetup: View {
     private func pair() {
         stage = .pairing
         guard model.canStart else { fail("请稍等片刻后重试。",pair:true); return }
-        model.startPairing()
         work = Task {
-            let start = Date()
+            await model.startPairing()
+            guard !Task.isCancelled else { return }
+            guard model.pairing || model.pairedNow else { fail("配对服务未启动，请重试。",pair:true); return }
+            let start = model.pairStarted
             while model.pairing {
-                let limit: TimeInterval = model.pairingCode == nil ? 20 : 120
+                let limit: TimeInterval = model.pairCodeIssued ? 120 : 20
                 if Date().timeIntervalSince(start) > limit && !model.pairedNow {
                     await model.stop()
                     guard !Task.isCancelled else { return }
@@ -284,9 +292,11 @@ struct PhoneSetup: View {
             }
             guard !Task.isCancelled else { return }
             guard model.pairedNow, let selected = model.justPairedDevice else {
-                explain("配对未完成。请重新开始，在开发者模式中选择 Skydive 并及时输入新配对码。",pair:true)
+                let reason = model.pairExpired ? "后台时间已到或任务被取消" : "配对中断"
+                fail("\(reason) · \(model.pairStage)。请提前打开开发者模式页面，重新开始后只选新配对码上方的设备名。",pair:true)
                 return
             }
+            model.startDiscovery()
             await find(selected)
         }
     }

@@ -390,7 +390,14 @@ final class ProbeModel {
         await configureClient()
     }
 
-    private func configureClient() async {
+    let pairWindow = PairWindow()
+    private(set) var pairHost = "Skydive WG2.1"
+    private(set) var pairStage = "正在准备"
+    private(set) var pairCodeIssued = false
+    private(set) var pairExpired = false
+    private(set) var pairStarted = Date()
+
+    private func configureClient(discover: Bool = true) async {
         do {
             let route = try ConnectionRoute(mode: routeMode, peer: vpnPeer)
             let directory = try FileManager.default.url(for: .applicationSupportDirectory,
@@ -404,7 +411,7 @@ final class ProbeModel {
             let native = RoutedNativeClient.wrap(try NativeSessionClient.deviceHubLive(probeScreenshots: true),
                 route: route, diagnostics: routeRecorder)
             let configuration = try DeviceHubTransportConfiguration(
-                controllerDisplayName: "Skydive WG2", controllerModel: "Mac17,7",
+                controllerDisplayName: pairHost, controllerModel: "Mac17,7",
                 remoteTargetPolicy: .authenticatedDevices)
             let persistence = PairingPersistenceClient.live(
                 descriptor: .pairingVault(service: "\(Bundle.main.bundleIdentifier ?? "PhoneProbe").pairing"))
@@ -414,7 +421,7 @@ final class ProbeModel {
             initialized = true
             message = WG2Path.saved.hint
             await refreshRouteDiagnostics()
-            startDiscovery()
+            if discover { startDiscovery() }
         } catch {
             message = "无法准备连接，请检查设备 IP 和内置运行时。"
         }
@@ -461,10 +468,21 @@ final class ProbeModel {
         }
     }
 
-    func startPairing() {
-        guard canStart, let client else { return }
-        startDiscovery()
+    func startPairing() async {
+        guard canStart else { return }
+        discoveryStoppedByUser = true
+        await availability.stop()
+        guard !Task.isCancelled, canStart else { return }
+        pairHost = "WG2.1-" + String(UUID().uuidString.prefix(4))
+        initialized = false
+        client = nil
+        await configureClient(discover: false)
+        guard !Task.isCancelled, canStart, let client else { return }
         newRun()
+        pairCodeIssued = false
+        pairExpired = false
+        pairStarted = Date()
+        pairStage = "等待发布"
         pairedNow = false
         justPairedDevice = nil
         advertising = false
@@ -472,10 +490,17 @@ final class ProbeModel {
         evidence.stage(.pairing, generation: evidence.generation)
         message = "打开这台 iPhone 的「设置」→「隐私与安全性」→「开发者模式」，选择 Skydive。"
         let generation = evidence.generation
+        beginBackgroundLease()
+        pairWindow.start { [weak self] in
+            guard let self, self.pairing, self.evidence.generation == generation else { return }
+            self.pairExpired = true
+            self.pairingTask?.cancel()
+        }
         pairingTask = Task { [weak self] in
             guard let self else { return }
             defer {
                 if self.evidence.generation == generation {
+                    self.pairWindow.finish(self.pairedNow)
                     self.pairing = false
                     self.pairingCode = nil
                     self.endBackgroundLease()
@@ -496,9 +521,14 @@ final class ProbeModel {
                         // First event displays the fresh code before leaving the app.
                         // The second is the same challenge when Settings connects.
                         let repeated = pairingCode == code.displayValue
+                        pairCodeIssued = true
                         pairingCode = code.displayValue
+                        pairStage = repeated ? "已收到输入码请求" : "等待系统请求输入码"
+                        pairWindow.advance(repeated ? 2 : 1)
                         if repeated && backgrounded { await showPairingNotification(code.displayValue) }
                     case .saving:
+                        pairStage = "正在保存配对"
+                        pairWindow.advance(3)
                         pairingCode = nil
                         message = "正在将配对保存到本应用的钥匙串…"
                         clearPairingNotification()
@@ -521,7 +551,7 @@ final class ProbeModel {
 
     /// Discovery is owned by the model, not the view task or report sheet.
     func startDiscovery() {
-        guard initialized, let client, !availability.isRunning else { return }
+        guard !pairing, initialized, let client, !availability.isRunning else { return }
         discoveryStoppedByUser = false
         discoveryActive = true
         discoveryStarts += 1
@@ -802,7 +832,7 @@ final class ProbeModel {
             if returnedFromBackground { stopSequence("returnedToForegroundBeforeCompletion") }
             if returnedFromBackground, selectedGate.armed { disarmSelectedTap(status: "returnedBeforeTap") }
             if calculator.commandSubmitted && !calculator.resultVerified { calculator.status = "returnedBeforeVerification" }
-            endBackgroundLease()
+            if !pairing { endBackgroundLease() }
             if !discoveryStoppedByUser { startDiscovery() }
         }
     }
@@ -818,6 +848,9 @@ final class ProbeModel {
         await availability.stop()
         let generation = evidence.generation
         pairingTask?.cancel()
+        await pairingTask?.value
+        pairingTask = nil
+        pairWindow.finish(false)
         connectTask?.cancel()
         probeTask?.cancel()
         eventsTask?.cancel()
@@ -1005,14 +1038,20 @@ final class ProbeModel {
         backgroundLease = UIApplication.shared.beginBackgroundTask(withName: "PhoneProbe") { [weak self] in
             Task { @MainActor in
                 guard let self, self.evidence.generation == generation else { return }
+                self.endBackgroundLease()
                 self.recordLifecycle(.backgroundLeaseExpired)
+                if self.pairing {
+                    if self.pairWindow.running { return }
+                    self.pairExpired = true
+                    self.pairingTask?.cancel()
+                    return
+                }
                 self.evidence.expireBackgroundLease(generation: generation)
                 self.pairingTask?.cancel()
                 self.connectTask?.cancel()
                 self.probeTask?.cancel()
                 self.eventsTask?.cancel()
                 self.framesTask?.cancel()
-                self.endBackgroundLease()
                 await self.closeSession(generation: generation)
                 self.message = "iOS 已结束后台许可，持久执行尚未建立。"
             }
