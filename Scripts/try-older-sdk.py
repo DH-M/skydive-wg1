@@ -14,3 +14,6 @@ patch("Scripts/build-macos.sh", [
     ("^Xcode 27","^Xcode 26"),
     ("xcodegen generate", """sed -i '' -e 's/swift-tools-version: 6.4/swift-tools-version: 6.3/' -e 's/\.iOS(\.v27)/.iOS("27.0")/' .build/devicehub/Packages/DeviceHubKit/Package.swift
 xcodegen generate""")])
+patch("Scripts/build-macos.sh", [
+    ("xcodegen generate", """sed -i '' 's/-> Void = { _ in/-> Void = { (_: NativeRemoteSessionRequest) async throws(NativeSessionFailure) -> Void in/' .build/devicehub/Packages/DeviceHubKit/Sources/DeviceHubTransport/NativeSessionLifecycle.swift
+xcodegen generate""")])
