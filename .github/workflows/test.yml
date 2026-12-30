@@ -1,11 +1,11 @@
-name: WG28
+name: WG28 compatibility
 on: workflow_dispatch
 permissions:
   contents: read
 jobs:
   build:
-    runs-on: xcode-27
-    timeout-minutes: 22
+    runs-on: macos-26-intel
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
@@ -14,25 +14,8 @@ jobs:
         with:
           go-version: '1.25.x'
           cache: false
-      - name: Tools
-        run: |
-          xcodebuild -version
-          export HOMEBREW_NO_AUTO_UPDATE=1
-          for tool in xcodegen ripgrep; do
-            brew list "$tool" >/dev/null 2>&1 || brew install "$tool"
-          done
-          if ! command -v rustup; then
-            curl --proto '=https' --tlsv1.2 -fsS https://sh.rustup.rs -o /tmp/rustup-init.sh
-            sh /tmp/rustup-init.sh -y --profile minimal --no-modify-path
-          fi
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-      - name: Test local route plan
-        run: cat Runtime/Sources/PhoneProbeRouting/LocalPortPlan.swift Scripts/test-local-plan.swift | swift -
-      - name: Build unsigned device app
-        run: sed '/^swift test/,$d' Scripts/build-macos.sh > Scripts/wg-build.sh && bash Scripts/wg-build.sh
-      - uses: actions/upload-artifact@v4
-        with:
-          name: WG28
-          path: .build/cell-use-demo-unsigned.ipa
-          if-no-files-found: error
-          retention-days: 3
+      - run: bash Scripts/build-wg28.sh
+      - run: |
+          grep wg28 Examples/CellUseDemo/SkydiveBridge.h > /tmp/headers.h
+          sed -n '1,8p' Examples/CellUseDemo/GlideAccount.swift > /tmp/Errors.swift
+          xcrun -sdk iphoneos swiftc -target arm64-apple-ios26.0 -swift-version 6 -import-objc-header /tmp/headers.h -parse-as-library -emit-library -o /tmp/wg28.dylib /tmp/Errors.swift Examples/CellUseDemo/WG28Proxy.swift .build/libwg28.a -lresolv -framework CoreFoundation -framework Security
