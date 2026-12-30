@@ -1,0 +1,8 @@
+precondition(LocalPortPlan.ports(49152) == [49152])
+precondition(LocalPortPlan.ports(0) == [49152])
+precondition(LocalPortPlan.ports(55555) == [49152, 55555])
+precondition(LocalPortPlan.retry(code:"pair_verify_failed",stage:"pair_verify_transport",retryable:true))
+precondition(LocalPortPlan.retry(code:"remote_pairing_connect_failed",stage:"pair_verify",retryable:true))
+precondition(!LocalPortPlan.retry(code:"pair_verify_failed",stage:"pair_verify_transport",retryable:false))
+precondition(!LocalPortPlan.retry(code:"pair_verify_failed",stage:"pair_verify_protocol",retryable:true))
+print("Local route plan tests passed")

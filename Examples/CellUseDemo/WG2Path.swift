@@ -3,7 +3,7 @@ import Darwin
 import PhoneProbeCore
 
 enum WG2Path: String, CaseIterable, Identifiable, Sendable {
-    case direct, wireGuard, advertised
+    case hiddify, direct, wireGuard, advertised
     var id: String { rawValue }
     static let key = "wg2.selectedPath"
     static var saved: Self {
@@ -11,6 +11,7 @@ enum WG2Path: String, CaseIterable, Identifiable, Sendable {
     }
     var mode: ConnectionRoute.Mode {
         switch self {
+        case .hiddify: .wifiLocal
         case .direct: .direct
         case .wireGuard: .localVPN
         case .advertised: .vpnAdvertisedPort
@@ -18,6 +19,7 @@ enum WG2Path: String, CaseIterable, Identifiable, Sendable {
     }
     var title: String {
         switch self {
+        case .hiddify: "Hiddify 实验"
         case .direct: "Wi-Fi 直连"
         case .wireGuard: "WG 回环"
         case .advertised: "WG 动态端口"
@@ -25,6 +27,7 @@ enum WG2Path: String, CaseIterable, Identifiable, Sendable {
     }
     var hint: String {
         switch self {
+        case .hiddify: "只开 Hiddify，保持 Wi-Fi 连接。通过本机 Wi-Fi 地址验证已配对设备，依次测试固定端口和公布端口，无需重置配对。"
         case .direct: "保持 Wi-Fi 连接，可只开 Hiddify。使用配对设备公布的地址，不启动 WireGuard。iOS 可能不允许本机直连。"
         case .wireGuard: "开启 WireGuard 的 SideStore 隧道，使用 WG1 的固定端口。请先退出 WG1，避免占用本机回环端口。"
         case .advertised: "开启 WireGuard 的 SideStore 隧道，使用设备公布的端口。固定端口连接失败时可试。"

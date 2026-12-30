@@ -75,7 +75,7 @@ final class PairWindow {
         onExpire = expired
         identifier = id
         status = "正在申请"
-        let request = BGContinuedProcessingTaskRequest(identifier: id, title: "Skydive WG2.6", subtitle: "正在配对这台 iPhone")
+        let request = BGContinuedProcessingTaskRequest(identifier: id, title: "Skydive WG2.7", subtitle: "正在配对这台 iPhone")
         request.strategy = .fail
         Task { [weak self] in
             guard self?.run == token else { return }

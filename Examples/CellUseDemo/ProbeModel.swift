@@ -26,6 +26,7 @@ final class ExternalLoopbackConnection {
     private(set) var path: WG2Path = .direct
     private(set) var checkResult = "未测试"
     func summary() async -> String {
+        if path == .hiddify { return "本机 Wi-Fi · 未启动 WG 回环" }
         if path == .direct { return "Wi-Fi 直连 · 未启动回环服务" }
         let now = await PlayProxy.shared.snapshot()
         return "本次回环：收到 UDP 数据包 \(now.0 - baseline.0)，已提交回送的 IPv4 数据包 \(now.1 - baseline.1)。"
@@ -39,10 +40,10 @@ final class ExternalLoopbackConnection {
         checkResult = "未验证"
         await stopping?.value
         try Task.checkCancellation()
-        if selected == .direct {
+        if selected == .direct || selected == .hiddify {
             await PlayProxy.shared.stopLoopback()
             try Task.checkCancellation()
-            checkResult = "直连 · 不使用回环"
+            checkResult = selected == .hiddify ? "本机端口验证 · 保留系统 VPN" : "直连 · 不使用回环"
             status = .connected
             return
         }
@@ -380,7 +381,7 @@ final class ProbeModel {
 
     func prepare() async {
         let next = WG2Path.saved.mode
-        if initialized && routeMode == next { return }
+        if initialized && routeMode == next && next != .wifiLocal { return }
         if initialized {
             await availability.stop()
             client = nil
@@ -393,7 +394,7 @@ final class ProbeModel {
     }
 
     let pairWindow = PairWindow.shared
-    private(set) var pairHost = "Skydive WG2.6"
+    private(set) var pairHost = "Skydive WG2.7"
     private(set) var pairStage = "正在准备"
     private(set) var nativeMode = true
     private(set) var listenerEvents: [String] = []
@@ -535,7 +536,7 @@ final class ProbeModel {
     }
 
     var pairingLog: String {
-        var lines = ["WG2.6 · \(WG2Path.saved.title) · iOS \(UIDevice.current.systemVersion)", pairReport, "应用事件（从配对开始）"]
+        var lines = ["WG2.7 · \(WG2Path.saved.title) · iOS \(UIDevice.current.systemVersion)", pairReport, "应用事件（从配对开始）"]
         lines += pairingHistory
         if nativeMode { lines += ["原生事件（从启动监听器开始）"] + listenerEvents }
         lines += ["配对服务端口事件（从内部监听开始）"] + socketHistory
@@ -686,7 +687,7 @@ final class ProbeModel {
         pairedNow = false
         justPairedDevice = nil
         nativeMode = !UserDefaults.standard.bool(forKey: "wg26.legacy")
-        pairHost = (nativeMode ? "WG2.6-N" : "WG2.6-R") + String(UUID().uuidString.prefix(4))
+        pairHost = (nativeMode ? "WG2.7-N" : "WG2.7-R") + String(UUID().uuidString.prefix(4))
         let prefs = UserDefaults.standard
         prefs.set(pairHost, forKey:"wg26.attempt")
         for name in ["bound","published","resolved","previous","events"] {

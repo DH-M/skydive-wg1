@@ -7,6 +7,7 @@ public struct ConnectionRoute: Sendable, Equatable {
         case localVPN
         case vpnAdvertisedPort
         case direct
+        case wifiLocal
     }
 
     public enum ValidationError: Error { case invalidPeer }
@@ -16,7 +17,7 @@ public struct ConnectionRoute: Sendable, Equatable {
 
     public init(mode: Mode, peer: String) throws {
         self.mode = mode
-        if mode == .direct { peerBytes = []; return }
+        if mode == .direct || mode == .wifiLocal { peerBytes = []; return }
         let parts = peer.trimmingCharacters(in: .whitespacesAndNewlines)
             .split(separator: "/", omittingEmptySubsequences: false)
         guard parts.count == 1 || (parts.count == 2 && parts[1] == "32") else {

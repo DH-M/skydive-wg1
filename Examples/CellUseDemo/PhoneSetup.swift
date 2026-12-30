@@ -94,7 +94,7 @@ struct PhoneSetup: View {
                             ForEach(WG2Path.allCases) { path in
                                 Text(path.title).tag(path)
                             }
-                        }.pickerStyle(.segmented)
+                        }.pickerStyle(.menu).labelsHidden().tint(.blue)
                         Text(selectedPath.hint).font(.footnote).foregroundStyle(.secondary)
                         Divider()
                         Text("配对监听").font(.headline)
@@ -108,6 +108,10 @@ struct PhoneSetup: View {
                 }
                 if !wgReport.isEmpty && (stage == .failed || stage == .ready) {
                     Text(wgReport).font(.footnote).textSelection(.enabled).card()
+                    Button("复制连接报告", systemImage:"doc.on.doc") {
+                        UIPasteboard.general.setItems([["public.utf8-plain-text":"WG2.7 · iOS " + UIDevice.current.systemVersion + "\n" + wgReport]],
+                            options:[.localOnly:true, .expirationDate:Date().addingTimeInterval(600)])
+                    }.buttonStyle(.bordered)
                 }
                 if stage == .failed && !model.pairingHistory.isEmpty { logControls }
                 instructions
@@ -126,7 +130,7 @@ struct PhoneSetup: View {
                     .padding(.horizontal,24).padding(.vertical,12)
             }
         }
-        .navigationTitle("手机设置 · WG2.6").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("手机设置 · WG2.7").navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement:.cancellationAction) {
                 Button(busy || stage == .choose ? "取消" : "关闭") {
@@ -394,6 +398,8 @@ struct PhoneSetup: View {
         do {
             try await model.waitForPhone(selected)
             wgReport = "\(model.localConnection.path.title) · 已验证屏幕和触控\n\(model.localConnection.checkResult)\n\(model.wgFrameStats)"
+            await model.refreshRouteDiagnostics()
+            appendLocalRouteReport()
             returning = true
             stage = .ready
             return
@@ -410,9 +416,24 @@ struct PhoneSetup: View {
         let event = model.routeSnapshot.events.last
         let phase = [event?.operation, event?.outcome, event?.stage, event?.code].compactMap { $0 }.joined(separator: " · ")
         wgReport = [model.localConnection.path.title, model.localConnection.checkResult, counts, phase, model.wgFrameStats].filter { !$0.isEmpty }.joined(separator:"\n")
+        appendLocalRouteReport()
         if model.hasSession || model.connecting { await model.stop() }
         guard !Task.isCancelled else { return }
+        if model.localConnection.path == .hiddify && !model.hasSession && model.routeSnapshot.verificationSuccesses == 0 {
+            fail("本机直连尚未通过验证。请保留配对，复制连接报告，或切换到 WG 回环后重试。")
+            return
+        }
         explain(detail,settings:true)
+    }
+
+    private func appendLocalRouteReport() {
+        guard model.localConnection.path == .hiddify else { return }
+        let snapshot = model.routeSnapshot
+        wgReport += "\n验证成功 \(snapshot.verificationSuccesses) / \(snapshot.verificationAttempts)"
+        if snapshot.events.isEmpty { wgReport += "\n未进入端口验证，请检查 Wi-Fi 和本地网络权限。" }
+        for e in snapshot.events.suffix(16) {
+            wgReport += "\n" + [e.operation, e.outcome, e.stage, e.code].compactMap { $0 }.joined(separator:" · ")
+        }
     }
 
     private func fail(_ text:String,settings:Bool = false,pair:Bool = false) {

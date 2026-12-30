@@ -57,7 +57,7 @@ enum GlideReconnectError: Error {
     }
 
     func waitForPhone(_ selected: DeviceSummary) async throws {
-        let deadline = ContinuousClock.now.advanced(by:.seconds(25))
+        let deadline = ContinuousClock.now.advanced(by:.seconds(routeMode == .wifiLocal ? 55 : 25))
         var requested = false
         while ContinuousClock.now < deadline {
             try Task.checkCancellation()

@@ -19,6 +19,11 @@ public actor RouteDiagnostics {
     }
     private var value: Snapshot
     private var sequence = 0
+    private var localRoutes: [UUID: NativeResolvedEndpoint] = [:]
+    func verifiedLocal(_ id: UUID) -> NativeResolvedEndpoint? { localRoutes[id] }
+    func remember(_ endpoint: NativeResolvedEndpoint?, for id: UUID) {
+        localRoutes[id] = endpoint
+    }
     public init(mode: ConnectionRoute.Mode) { value = Snapshot(mode: mode) }
     func snapshot() -> Snapshot { value }
     func path(_ path: VPNRouteStatus) { value.path = path }
@@ -60,7 +65,17 @@ public enum RoutedNativeClient {
             },
             makeRemoteSession: { (original) async throws(NativeSessionFailure) in
                 try await validateRoute(route, diagnostics: diagnostics, check: check)
-                let routed = try request(original, route: route)
+                let routed: NativeRemoteSessionRequest
+                if route.mode == .wifiLocal {
+                    guard let endpoint = await diagnostics.verifiedLocal(original.service.identifier),
+                          LocalWiFi.endpoints(port: original.service.endpoint.port).contains(where: { $0.endpoint == endpoint }) else {
+                        await diagnostics.record("session", "本机地址已变化或未验证")
+                        throw NativeSessionFailure(code: "invalid_argument", stage: "native_boundary", retryable: true)
+                    }
+                    routed = try LocalWiFi.route(original, via: endpoint)
+                } else {
+                    routed = try request(original, route: route)
+                }
                 await diagnostics.record("session", "creating")
                 do throws(NativeSessionFailure) {
                     let session = try await native.makeRemoteSession(routed)
@@ -73,6 +88,10 @@ public enum RoutedNativeClient {
             },
             verifyRemotePairing: { (original) async throws(NativeSessionFailure) in
                 try await validateRoute(route, diagnostics: diagnostics, check: check)
+                if route.mode == .wifiLocal {
+                    try await LocalWiFi.verify(original, using: native, diagnostics: diagnostics)
+                    return
+                }
                 let routed = try request(original, route: route)
                 await diagnostics.record("verify", "started")
                 do throws(NativeSessionFailure) {

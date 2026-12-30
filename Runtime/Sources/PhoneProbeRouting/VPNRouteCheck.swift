@@ -10,7 +10,7 @@ public enum VPNRouteStatus: String, Codable, Sendable {
 /// A utun existing somewhere is insufficient: this destination must use it.
 public enum VPNRouteCheck {
     public static func status(for route: ConnectionRoute) -> VPNRouteStatus {
-        guard route.mode != .direct else { return .direct }
+        guard route.mode != .direct && route.mode != .wifiLocal else { return .direct }
         let descriptor = socket(AF_INET, SOCK_DGRAM, 0)
         guard descriptor >= 0 else { return .unavailable }
         defer { close(descriptor) }

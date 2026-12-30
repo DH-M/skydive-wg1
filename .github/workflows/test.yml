@@ -1,4 +1,4 @@
-name: WG26
+name: WG27
 on: workflow_dispatch
 permissions:
   contents: read
@@ -22,11 +22,13 @@ jobs:
             sh /tmp/rustup-init.sh -y --profile minimal --no-modify-path
           fi
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: Test local route plan
+        run: cat Runtime/Sources/PhoneProbeRouting/LocalPortPlan.swift Scripts/test-local-plan.swift | swift -
       - name: Build unsigned device app
         run: sed '/^swift test/,$d' Scripts/build-macos.sh > Scripts/wg-build.sh && bash Scripts/wg-build.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: WG26
+          name: WG27
           path: .build/cell-use-demo-unsigned.ipa
           if-no-files-found: error
           retention-days: 3
