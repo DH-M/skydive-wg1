@@ -11,49 +11,78 @@ final class PairWindow {
     @ObservationIgnored private var job: BGContinuedProcessingTask?
     private var step: Int64 = 0
 
-    func start(expired: @escaping @MainActor () -> Void) {
-        finish(false)
-        step = 0
-        status = "缺少应用标识"
-        guard let bundle = Bundle.main.bundleIdentifier else { return }
-        let id = bundle + ".probe.pair." + UUID().uuidString
+    static let shared = PairWindow()
+    private(set) var registration = "尚未注册"
+    @ObservationIgnored private var registeredID: String?
+    @ObservationIgnored private var run: UUID?
+    @ObservationIgnored private var onExpire: (@MainActor () -> Void)?
+
+    func prepare() {
+        guard registeredID == nil, let bundle = Bundle.main.bundleIdentifier else { return }
         let allowed = Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String] ?? []
-        guard allowed.contains(where: { $0.hasSuffix(".*") && id.hasPrefix(String($0.dropLast())) }) else { status = "签名后标识与后台配置不匹配"; return }
-        status = "正在注册"
-        identifier = id
-        let registered = BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: .main) { [weak self] task in
-            MainActor.assumeIsolated {
-                guard let self, self.identifier == id, let work = task as? BGContinuedProcessingTask else {
-                    task.setTaskCompleted(success: false)
-                    return
-                }
-                self.job = work
-                self.running = true
-                self.status = "后台任务已启动"
-                work.progress.totalUnitCount = 4
-                work.progress.completedUnitCount = self.step
-                work.expirationHandler = { [weak self] in
-                    Task { @MainActor in
-                        guard let self, self.identifier == id else { return }
-                        self.status = "系统结束了持续任务"
-                        self.finish(false)
-                        expired()
+        guard let declared = allowed.first(where: { $0.hasSuffix(".pair24") }) else {
+            registration = "缺少固定任务声明"
+            return
+        }
+        let changed = declared != bundle + ".pair24"
+        let prefix = changed ? "签名标识有变化" : "签名标识匹配"
+        let alternate = bundle + ".probe.pair24"
+        var candidates = [declared]
+        if allowed.contains(where: { $0.hasSuffix(".*") && alternate.hasPrefix(String($0.dropLast())) }) {
+            candidates.append(alternate)
+        }
+        for id in candidates {
+            let accepted = BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: .main) { [weak self] task in
+                MainActor.assumeIsolated {
+                    guard let self, self.identifier == id, let token = self.run, self.job == nil,
+                          let work = task as? BGContinuedProcessingTask else {
+                        task.setTaskCompleted(success: false)
+                        return
+                    }
+                    self.job = work
+                    self.running = true
+                    self.status = "后台任务已启动"
+                    work.progress.totalUnitCount = 4
+                    work.progress.completedUnitCount = self.step
+                    work.expirationHandler = { [weak self] in
+                        Task { @MainActor in
+                            guard let self, self.run == token else { return }
+                            self.status = "系统结束了持续任务"
+                            let callback = self.onExpire
+                            self.finish(false)
+                            callback?()
+                        }
                     }
                 }
             }
+            if accepted {
+                registeredID = id
+                registration = prefix + (id == declared ? " · 固定注册成功" : " · 备用注册成功")
+                return
+            }
         }
-        guard registered else { identifier = nil; status = "注册被拒绝"; return }
+        registration = prefix + (candidates.count == 2 ? " · 两次注册均被拒绝" : " · 固定注册被拒绝")
+    }
+
+    func start(expired: @escaping @MainActor () -> Void) {
+        finish(false)
+        step = 0
+        guard let id = registeredID else { status = "仅使用短时许可"; return }
+        let token = UUID()
+        run = token
+        onExpire = expired
+        identifier = id
         status = "正在申请"
-        let request = BGContinuedProcessingTaskRequest(identifier: id, title: "Skydive WG2.3", subtitle: "正在配对这台 iPhone")
+        let request = BGContinuedProcessingTaskRequest(identifier: id, title: "Skydive WG2.4", subtitle: "正在配对这台 iPhone")
         request.strategy = .fail
         Task { [weak self] in
-            guard self?.identifier == id else { return }
+            guard self?.run == token else { return }
             do {
                 try await BGTaskScheduler.shared.submitTaskRequest(request)
-                if self?.identifier != id { BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: id) }
+                if self?.run != token { if self?.run == nil { BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: id) } }
                 else if self?.running == false { self?.status = "已提交，等待系统启动" }
             } catch {
-                if self?.identifier == id {
+                if self?.run == token {
                     let e = error as NSError
                     let reason: String
                     switch (e.domain, e.code) {
@@ -78,6 +107,8 @@ final class PairWindow {
     func finish(_ success: Bool) {
         let id = identifier
         identifier = nil
+        run = nil
+        onExpire = nil
         running = false
         if let job {
             job.expirationHandler = nil

@@ -16,6 +16,7 @@ struct PhoneSetup: View {
     @State private var tools = false
     @State private var selectedPath = WG2Path.saved
     @State private var wgReport = ""
+    @State private var copiedLog = false
     @State private var confirmReset = false
     @State private var freshPair = false
 
@@ -99,6 +100,7 @@ struct PhoneSetup: View {
                 if !wgReport.isEmpty && (stage == .failed || stage == .ready) {
                     Text(wgReport).font(.footnote).textSelection(.enabled).card()
                 }
+                if stage == .failed && !model.pairingHistory.isEmpty { logControls }
                 instructions
                 if !busy && !model.hasSession && !model.closing && !model.resettingPairing {
                     Button("重置 WG2 配对", role: .destructive) { confirmReset = true }
@@ -115,7 +117,7 @@ struct PhoneSetup: View {
                     .padding(.horizontal,24).padding(.vertical,12)
             }
         }
-        .navigationTitle("手机设置 · WG2.3").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("手机设置 · WG2.4").navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement:.cancellationAction) {
                 Button(busy || stage == .choose ? "取消" : "关闭") {
@@ -168,6 +170,20 @@ struct PhoneSetup: View {
         }
     }
 
+    private var logControls: some View {
+        VStack(spacing: 10) {
+            Button(copiedLog ? "已复制诊断报告" : "复制诊断报告", systemImage:"doc.on.doc") {
+                UIPasteboard.general.setItems([["public.utf8-plain-text": model.pairingLog]],
+                    options:[.localOnly:true, .expirationDate:Date().addingTimeInterval(600)])
+                copiedLog = true
+            }.buttonStyle(.bordered)
+            DisclosureGroup("实时配对日志") {
+                Text(model.pairingLog).font(.caption.monospaced())
+                    .frame(maxWidth:.infinity, alignment:.leading).textSelection(.enabled)
+            }
+        }
+    }
+
     @ViewBuilder private var instructions: some View {
         switch stage {
         case .welcome, .starting:
@@ -191,6 +207,7 @@ struct PhoneSetup: View {
                     .foregroundStyle(.blue).privacySensitive().card()
                 Text(model.pairReport).font(.footnote).textSelection(.enabled)
                     .frame(maxWidth:.infinity,alignment:.leading).card()
+                logControls
             }
             VStack(spacing:18) {
                 item("1.circle.fill","打开「设置」","前往「隐私与安全性」→「开发者模式」。")
@@ -310,6 +327,7 @@ struct PhoneSetup: View {
 
     private func pair() {
         stage = .pairing
+        copiedLog = false
         wgReport = ""
         guard model.canStart else { fail("请稍等片刻后重试。",pair:true); return }
         work = Task {

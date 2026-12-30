@@ -13,6 +13,7 @@ import UIKit
 import UserNotifications
 import Vision
 import PlayProxy
+import Darwin
 
 
 /// Direct mode leaves all system VPN settings alone.
@@ -391,30 +392,88 @@ final class ProbeModel {
         await configureClient()
     }
 
-    let pairWindow = PairWindow()
-    private(set) var pairHost = "Skydive WG2.3"
+    let pairWindow = PairWindow.shared
+    private(set) var pairHost = "Skydive WG2.4"
     private(set) var pairStage = "正在准备"
     private(set) var pairLink = "准备监听"
     private(set) var lastPairBackground = ""
     @ObservationIgnored private var pairBackgroundStart: TimeInterval?
     private(set) var pairLease = "未切到后台"
     private var pairMarker: URL {
-        FileManager.default.temporaryDirectory.appendingPathComponent("wg23-pair-stage")
+        FileManager.default.temporaryDirectory.appendingPathComponent("wg24-pair-stage")
+    }
+
+    private(set) var pairingHistory: [String] = []
+    private(set) var networkCheck = ""
+    private(set) var loopCheck = "等待自检"
+    private(set) var socketHistory: [String] = []
+    @ObservationIgnored private var previousSummary = ""
+    @ObservationIgnored private var logStart: TimeInterval = 0
+    private var testMarker: URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("wg24-selftest")
+    }
+
+    private func inspectInterfaces() -> String {
+        var head: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&head) == 0, let first = head else { return "无法读取接口" }
+        defer { freeifaddrs(first) }
+        var v4 = false, v6 = false, tunnel = false
+        var cursor: UnsafeMutablePointer<ifaddrs>? = first
+        while let item = cursor {
+            let entry = item.pointee
+            cursor = entry.ifa_next
+            guard entry.ifa_flags & UInt32(IFF_UP) != 0, let addr = entry.ifa_addr else { continue }
+            let name = String(cString: entry.ifa_name)
+            if name.hasPrefix("utun") { tunnel = true }
+            guard name == "en0" else { continue }
+            if Int32(addr.pointee.sa_family) == AF_INET { v4 = true }
+            if Int32(addr.pointee.sa_family) == AF_INET6 { v6 = true }
+        }
+        return "Wi-Fi IPv4 \(v4 ? "有" : "无") · IPv6 \(v6 ? "有" : "无") · 隧道接口 \(tunnel ? "有" : "无")"
+    }
+
+    private func recordPairState() {
+        guard logStart > 0 else { return }
+        let current = "\(pairWindow.status) / \(pairLease) / \(pairStage) / \(pairLink)"
+        guard current != previousSummary else { return }
+        previousSummary = current
+        let ms = Int((ProcessInfo.processInfo.systemUptime - logStart) * 1000)
+        pairingHistory.append("+\(ms) ms  \(current)")
+        if pairingHistory.count > 30 { pairingHistory.removeFirst() }
     }
 
     func updatePairLink() {
-        guard let data = try? Data(contentsOf: pairMarker) else { return }
-        switch String(decoding: data, as: UTF8.self) {
-        case "listen": pairLink = "监听中，尚无连接"
-        case "tcp": pairLink = "TCP 已连接，等待数据"
-        case "idle": pairLink = "有连接未发数据或已断开"
-        case "data": pairLink = "已收到首批数据"
-        default: break
+        defer { recordPairState() }
+        if loopCheck == "等待自检", let result = try? Data(contentsOf: testMarker), result.count == 2 {
+            loopCheck = "IPv4 \(result[0] == 1 ? "通过" : "未通过") · IPv6 \(result[1] == 1 ? "通过" : "未通过")"
         }
+        guard let text = try? String(contentsOf: pairMarker, encoding: .utf8) else { return }
+        var events: [String] = []
+        var latest: String?
+        for row in text.split(separator:"\n") {
+            let parts = row.split(separator:" ")
+            guard parts.count == 2, let ms = Int(parts[0]) else { continue }
+            let event: String
+            switch parts[1] {
+            case "listen": event = "监听中，尚无连接"
+            case "tcp": event = "TCP 已连接，等待数据"
+            case "idle": event = "有连接未发数据或已断开"
+            case "data": event = "已收到首批数据"
+            default: continue
+            }
+            events.append("+\(ms) ms  \(event)")
+            latest = event
+        }
+        if let latest, latest != pairLink { pairLink = latest }
+        if events != socketHistory { socketHistory = events }
     }
 
     var pairReport: String {
-        "后台 · \(pairWindow.status) / \(pairLease)\(lastPairBackground)\n连接 · \(pairLink)\n配对 · \(pairStage)"
+        "注册 · \(pairWindow.registration)\n后台 · \(pairWindow.status) / \(pairLease)\(lastPairBackground)\n本机自检 · \(loopCheck)\n\(networkCheck)\n连接 · \(pairLink)\n配对 · \(pairStage)"
+    }
+
+    var pairingLog: String {
+        (["WG2.4 · \(WG2Path.saved.title) · iOS \(UIDevice.current.systemVersion)", pairReport, "应用事件（从配对开始）"] + pairingHistory + ["端口事件（从监听开始）"] + socketHistory).joined(separator:"\n")
     }
 
     private(set) var pairCodeIssued = false
@@ -559,13 +618,20 @@ final class ProbeModel {
         guard !Task.isCancelled, canStart else { return }
         pairedNow = false
         justPairedDevice = nil
-        pairHost = "WG2.3-" + String(UUID().uuidString.prefix(4))
+        pairHost = "WG2.4-" + String(UUID().uuidString.prefix(4))
         initialized = false
         client = nil
         await configureClient(discover: false)
         guard !Task.isCancelled, canStart, let client else { return }
         newRun()
         try? FileManager.default.removeItem(at: pairMarker)
+        try? FileManager.default.removeItem(at: testMarker)
+        loopCheck = "等待自检"
+        networkCheck = inspectInterfaces()
+        pairingHistory = []
+        socketHistory = []
+        previousSummary = ""
+        logStart = ProcessInfo.processInfo.systemUptime
         pairLink = "准备监听"
         pairLease = "尚未进入后台"
         lastPairBackground = ""
@@ -920,6 +986,7 @@ final class ProbeModel {
                 if pairBackgroundStart == nil { pairBackgroundStart = ProcessInfo.processInfo.systemUptime }
                 beginBackgroundLease()
                 pairLease = backgroundLease == .invalid ? "短时申请失败" : "短时许可已取得"
+                updatePairLink()
             } else if !streamingAudio && (!extendedRun || !continuedWork.running) { beginBackgroundLease() }
         } else if !isBackground {
             if returnedFromBackground { agentRun?.cancel("returnedToForeground") }
@@ -934,6 +1001,8 @@ final class ProbeModel {
             if pairing && returnedFromBackground {
                 updatePairLink()
                 if backgroundLease != .invalid { pairLease = "已返回前台" }
+                networkCheck = inspectInterfaces()
+                recordPairState()
             }
             endBackgroundLease()
             if !discoveryStoppedByUser { startDiscovery() }

@@ -64,8 +64,15 @@ patch('Vendor/idevice/idevice/src/remote_pairing/responder.rs', [
 ('deliver_pin_before_m2(pin, pin_callback,','deliver_pin_before_m2(pin.to_string(), pin_callback,')])
 patch('Rust/DeviceHubFFI/src/protocol.rs',[
 ('    let (stream, _) = listener.accept().await.map_err(|_| {','''    // Only anonymous milestones cross into the app sandbox. Never store payloads.
-    let marker = std::env::temp_dir().join("wg23-pair-stage");
-    let mark = |stage: &[u8]| { let _ = std::fs::write(&marker, stage); };
+    let marker = std::env::temp_dir().join("wg24-pair-stage");
+    let started = std::time::Instant::now();
+    let mut history = String::new();
+    let mut mark = |stage: &[u8]| {
+        use std::fmt::Write as _;
+        if history.len() > 1400 { history.clear(); }
+        let _ = writeln!(history, "{} {}", started.elapsed().as_millis(), String::from_utf8_lossy(stage));
+        let _ = std::fs::write(&marker, history.as_bytes());
+    };
     mark(b"listen");
     let mut pending = tokio::task::JoinSet::<Option<TcpStream>>::new();
     let stream = loop {
@@ -120,7 +127,20 @@ async fn read_probe_frame(
                     read_probe_frame(&mut screen, emitter).await?
                 }
             };'''),
-('    emitter.listener_ready(port)?;', '''    emitter.listener_ready(port)?;
+('    emitter.listener_ready(port)?;', '''    // Before Bonjour publication, exercise this listener with no payload.
+    // Accept and discard each test connection before the real pairing loop.
+    let mut tests = [false; 2];
+    for (idx, addr) in ["127.0.0.1", "::1"].iter().enumerate() {
+        let probe = async {
+            let tx = TcpStream::connect((*addr, port)).await.ok()?;
+            let local = tx.local_addr().ok()?;
+            let (_rx, peer) = listener.accept().await.ok()?;
+            Some(peer.port() == local.port() && peer.ip().to_canonical() == local.ip().to_canonical())
+        };
+        tests[idx] = matches!(tokio::time::timeout(Duration::from_millis(850), probe).await, Ok(Some(true)));
+    }
+    let _ = std::fs::write(std::env::temp_dir().join("wg24-selftest"), [tests[0] as u8, tests[1] as u8]);
+    emitter.listener_ready(port)?;
     let code = PairableHost::<RpPairingSocket<TcpStream>>::new_code();
     emitter.pairing_code(code.to_string())?;'''),
 ('let mut host = PairableHost::new(socket, host_info);','let mut host = PairableHost::new(socket, host_info).with_code(code);')])
