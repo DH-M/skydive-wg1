@@ -109,7 +109,7 @@ struct PhoneSetup: View {
                 if !wgReport.isEmpty && (stage == .failed || stage == .ready) {
                     Text(wgReport).font(.footnote).textSelection(.enabled).card()
                     Button("复制连接报告", systemImage:"doc.on.doc") {
-                        UIPasteboard.general.setItems([["public.utf8-plain-text":"WG2.7 · iOS " + UIDevice.current.systemVersion + "\n" + wgReport]],
+                        UIPasteboard.general.setItems([["public.utf8-plain-text":"WG2.8 · iOS " + UIDevice.current.systemVersion + "\n" + wgReport]],
                             options:[.localOnly:true, .expirationDate:Date().addingTimeInterval(600)])
                     }.buttonStyle(.bordered)
                 }
@@ -130,7 +130,7 @@ struct PhoneSetup: View {
                     .padding(.horizontal,24).padding(.vertical,12)
             }
         }
-        .navigationTitle("手机设置 · WG2.7").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("手机设置 · WG2.8").navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement:.cancellationAction) {
                 Button(busy || stage == .choose ? "取消" : "关闭") {

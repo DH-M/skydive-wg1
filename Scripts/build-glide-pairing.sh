@@ -101,7 +101,7 @@ patch('Vendor/idevice/idevice/src/remote_pairing/responder.rs', [
         deliver_pin_before_m2(pin.to_string(), pin_callback, || self.send_pairing_tlv(&m2)).await?;
         self.wg25_event("setup_written");''')])
 patch('Rust/DeviceHubFFI/src/protocol.rs',[
-('    let listener = bind_pairing_listener(operation.requested_port)?;', '''    let relay = operation.display_name.starts_with("WG2.7-N");
+('    let listener = bind_pairing_listener(operation.requested_port)?;', '''    let relay = operation.display_name.starts_with("WG2.8-N");
     let listener = wg26_bind(operation.requested_port, relay)?;'''),
 ('fn bind_pairing_listener(port: u16) -> Result<TcpListener, PublicFailure> {','''#[cfg(test)]
 fn bind_pairing_listener(port: u16) -> Result<TcpListener, PublicFailure> {

@@ -7,3 +7,8 @@ uint64_t skydive_launch_begin(uint32_t target);
 int32_t skydive_launch_poll(uint64_t request, bool clear);
 bool skydive_launch_available(void);
 int32_t skydive_launch_ms(uint64_t request, bool service);
+char *wg28Parse(const char *);
+int wg28Start(const char *);
+int wg28UDP(const char *, int, const char *);
+void wg28Reset(void);
+char *wg28Stats(void);

@@ -47,7 +47,7 @@ struct SessionVault {
 @MainActor @Observable final class GlideAccount {
     private let issuer = "https://auth.openai.com"
     private let client = "app_EMoamEEZ73f0CkXaXp7hrann"
-    private let http = URLSession(configuration: .ephemeral)
+    private let http = WG28Proxy.shared
     private let vault = SessionVault()
     private var session = SessionVault().read()
     func restoreIfNeeded() {

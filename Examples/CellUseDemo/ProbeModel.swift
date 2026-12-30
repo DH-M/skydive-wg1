@@ -394,7 +394,7 @@ final class ProbeModel {
     }
 
     let pairWindow = PairWindow.shared
-    private(set) var pairHost = "Skydive WG2.7"
+    private(set) var pairHost = "Skydive WG2.8"
     private(set) var pairStage = "正在准备"
     private(set) var nativeMode = true
     private(set) var listenerEvents: [String] = []
@@ -536,7 +536,7 @@ final class ProbeModel {
     }
 
     var pairingLog: String {
-        var lines = ["WG2.7 · \(WG2Path.saved.title) · iOS \(UIDevice.current.systemVersion)", pairReport, "应用事件（从配对开始）"]
+        var lines = ["WG2.8 · \(WG2Path.saved.title) · iOS \(UIDevice.current.systemVersion)", pairReport, "应用事件（从配对开始）"]
         lines += pairingHistory
         if nativeMode { lines += ["原生事件（从启动监听器开始）"] + listenerEvents }
         lines += ["配对服务端口事件（从内部监听开始）"] + socketHistory
@@ -687,7 +687,7 @@ final class ProbeModel {
         pairedNow = false
         justPairedDevice = nil
         nativeMode = !UserDefaults.standard.bool(forKey: "wg26.legacy")
-        pairHost = (nativeMode ? "WG2.7-N" : "WG2.7-R") + String(UUID().uuidString.prefix(4))
+        pairHost = (nativeMode ? "WG2.8-N" : "WG2.8-R") + String(UUID().uuidString.prefix(4))
         let prefs = UserDefaults.standard
         prefs.set(pairHost, forKey:"wg26.attempt")
         for name in ["bound","published","resolved","previous","events"] {

@@ -366,6 +366,7 @@ private struct SkydiveSettings: View {
         NavigationStack {
             Form {
                 Section {
+                    NavigationLink { WG28Settings() } label: { Label("应用内代理 · WG2.8",systemImage:"network") }
                     Button { destination = .phone } label: {
                         Label("手机控制",systemImage:"iphone")
                     }

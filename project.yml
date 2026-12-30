@@ -121,6 +121,7 @@ targets:
         product: DeviceHubTransport
     settings:
       base:
+        OTHER_LDFLAGS: $(inherited) $(SRCROOT)/.build/libwg28.a -lresolv -framework CoreFoundation -framework Security
         SWIFT_OBJC_BRIDGING_HEADER: Examples/CellUseDemo/SkydiveBridge.h
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         INFOPLIST_FILE: Config/Info.plist

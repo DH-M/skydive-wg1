@@ -12,7 +12,7 @@ patch('PairingOperation.swift',[
 ('    private var didCleanUp = false','    private var relay: WG26Listener?\n    private var didCleanUp = false'),
 ('            let events = await bonjour.pairingAdvertisement(\n                port,','''            let host = configuration.controllerDisplayName
             let advertised: UInt16
-            if host.hasPrefix("WG2.7-N") {
+            if host.hasPrefix("WG2.8-N") {
                 let bridge = WG26Listener(attempt: host)
                 relay = bridge
                 advertised = try await bridge.open(target: port)

@@ -433,7 +433,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         run?.cancel(); pump?.cancel(); run = nil; pump = nil
         events?.finish(); events = nil
         channel?.delegate = nil; channel?.close(); channel = nil
-        peer?.close(); peer = nil; device = nil
+        peer?.close(); peer = nil; device = nil; wg28Reset()
         callFactory = nil
         capture = nil
         try? AVAudioSession.sharedInstance().setPreferredInput(nil)
@@ -529,10 +529,10 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         try Task.checkCancellation()
         let answer = try await account.answer(pc.localDescription?.sdp ?? offer.sdp,width:cursor.width,height:cursor.height,pairedLaunchAvailable:skydive_launch_available())
         try Task.checkCancellation()
-        try await pc.setRemoteDescription(RTCSessionDescription(type:.answer,sdp:answer))
+        try await pc.setRemoteDescription(RTCSessionDescription(type:.answer,sdp:try WG28Proxy.shared.mediaAnswer(answer)))
         for _ in 0..<750 where data.readyState != .open { try await Task.sleep(for:.milliseconds(20)) }
         try Task.checkCancellation()
-        guard data.readyState == .open else { throw GlideError("无法打开 Skydive 的命令通道。") }
+        guard data.readyState == .open else { throw GlideError("无法打开 Skydive 的命令通道。\(WG28Proxy.shared.stats)") }
         let parameters = screen.sender.parameters
         parameters.degradationPreference = NSNumber(value:RTCDegradationPreference.maintainResolution.rawValue)
         screen.sender.parameters = parameters
