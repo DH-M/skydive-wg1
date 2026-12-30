@@ -16,6 +16,7 @@ struct PhoneSetup: View {
     @State private var tools = false
     @State private var selectedPath = WG2Path.saved
     @State private var wgReport = ""
+    @AppStorage("wg26.legacy") private var legacyListener = false
     @State private var copiedLog = false
     @State private var confirmReset = false
     @State private var freshPair = false
@@ -95,6 +96,14 @@ struct PhoneSetup: View {
                             }
                         }.pickerStyle(.segmented)
                         Text(selectedPath.hint).font(.footnote).foregroundStyle(.secondary)
+                        Divider()
+                        Text("配对监听").font(.headline)
+                        Picker("配对监听", selection: $legacyListener) {
+                            Text("原生监听").tag(false)
+                            Text("原监听").tag(true)
+                        }.pickerStyle(.segmented)
+                        Text(legacyListener ? "使用 WG2.5 的监听方式，设备名含 R。" : "使用 iOS 原生监听，设备名含 N。")
+                            .font(.footnote).foregroundStyle(.secondary)
                     }.card()
                 }
                 if !wgReport.isEmpty && (stage == .failed || stage == .ready) {
@@ -117,7 +126,7 @@ struct PhoneSetup: View {
                     .padding(.horizontal,24).padding(.vertical,12)
             }
         }
-        .navigationTitle("手机设置 · WG2.5").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("手机设置 · WG2.6").navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement:.cancellationAction) {
                 Button(busy || stage == .choose ? "取消" : "关闭") {

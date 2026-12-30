@@ -17,6 +17,17 @@ export RUSTUP_TOOLCHAIN=1.95.0
 rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
 rustup target add --toolchain "$RUSTUP_TOOLCHAIN" aarch64-apple-ios aarch64-apple-ios-sim
 bash Scripts/build-glide-pairing.sh
+transport=.build/devicehub/Packages/DeviceHubKit/Sources/DeviceHubTransport
+backup="$(mktemp -d)"
+test ! -e "$transport/WG26Listener.swift"
+cp "$transport/PairingOperation.swift" "$transport/FoundationBonjour.swift" "$backup/"
+restore_transport() {
+  cp "$backup/PairingOperation.swift" "$backup/FoundationBonjour.swift" "$transport/"
+  rm -f "$transport/WG26Listener.swift" "$backup/PairingOperation.swift" "$backup/FoundationBonjour.swift"
+  rmdir "$backup"
+}
+trap restore_transport EXIT
+python3 Scripts/install-wg26.py "$transport"
 xcodegen generate --spec project.yml
 xcodebuild -resolvePackageDependencies -project CellUseDemo.xcodeproj -scheme CellUseDemo
 # This compiles the actual device target without importing any signing credentials.

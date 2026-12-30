@@ -20,13 +20,13 @@ final class PairWindow {
     func prepare() {
         guard registeredID == nil, let bundle = Bundle.main.bundleIdentifier else { return }
         let allowed = Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String] ?? []
-        guard let declared = allowed.first(where: { $0.hasSuffix(".pair25") }) else {
+        guard let declared = allowed.first(where: { $0.hasSuffix(".pair26") }) else {
             registration = "缺少固定任务声明"
             return
         }
-        let changed = declared != bundle + ".pair25"
+        let changed = declared != bundle + ".pair26"
         let prefix = changed ? "签名标识有变化" : "签名标识匹配"
-        let signed = bundle + ".pair25"
+        let signed = bundle + ".pair26"
         var candidates = [declared]
         if changed && allowed.contains(where: { $0.hasSuffix(".*") && signed.hasPrefix(String($0.dropLast())) }) {
             candidates.insert(signed, at: 0)
@@ -75,7 +75,7 @@ final class PairWindow {
         onExpire = expired
         identifier = id
         status = "正在申请"
-        let request = BGContinuedProcessingTaskRequest(identifier: id, title: "Skydive WG2.5", subtitle: "正在配对这台 iPhone")
+        let request = BGContinuedProcessingTaskRequest(identifier: id, title: "Skydive WG2.6", subtitle: "正在配对这台 iPhone")
         request.strategy = .fail
         Task { [weak self] in
             guard self?.run == token else { return }

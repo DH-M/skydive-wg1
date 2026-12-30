@@ -393,14 +393,37 @@ final class ProbeModel {
     }
 
     let pairWindow = PairWindow.shared
-    private(set) var pairHost = "Skydive WG2.5"
+    private(set) var pairHost = "Skydive WG2.6"
     private(set) var pairStage = "正在准备"
+    private(set) var nativeMode = true
+    private(set) var listenerEvents: [String] = []
+    private(set) var publishedCheck = "等待发布"
+    private func readPublication() {
+        let prefs = UserDefaults.standard
+        guard prefs.string(forKey:"wg26.attempt") == pairHost else { return }
+        let events = prefs.stringArray(forKey:"wg26.events") ?? []
+        if events != listenerEvents { listenerEvents = events }
+        let bound = prefs.integer(forKey:"wg26.bound")
+        let published = prefs.integer(forKey:"wg26.published")
+        let resolved = prefs.integer(forKey:"wg26.resolved")
+        let prior = prefs.integer(forKey:"wg26.previous")
+        let check: String
+        if bound == 0 { check = "等待监听" }
+        else if published == 0 { check = "等待 Bonjour 发布" }
+        else if bound != published { check = "发布端口与监听不符" }
+        else if resolved == 0 { check = "发布端口匹配，等待回查" }
+        else if resolved < 0 { check = "发布端口匹配，回查失败" }
+        else if resolved == bound { check = "监听、发布、回查一致" }
+        else if resolved == prior { check = "回查仍指向上次端口" }
+        else { check = "回查与监听端口不符" }
+        if check != publishedCheck { publishedCheck = check }
+    }
     private(set) var pairLink = "准备监听"
     private(set) var lastPairBackground = ""
     @ObservationIgnored private var pairBackgroundStart: TimeInterval?
     private(set) var pairLease = "未切到后台"
     private var pairMarker: URL {
-        FileManager.default.temporaryDirectory.appendingPathComponent("wg25-pair-stage")
+        FileManager.default.temporaryDirectory.appendingPathComponent("wg26-pair-stage")
     }
 
     private(set) var pairingHistory: [String] = []
@@ -410,7 +433,7 @@ final class ProbeModel {
     private(set) var exchangeHistory: [String] = []
     private(set) var exchange = "等待连接"
     private var exchangeMarker: URL {
-        FileManager.default.temporaryDirectory.appendingPathComponent("wg25-handshake")
+        FileManager.default.temporaryDirectory.appendingPathComponent("wg26-handshake")
     }
 
     private func readExchange() {
@@ -444,7 +467,7 @@ final class ProbeModel {
     @ObservationIgnored private var previousSummary = ""
     @ObservationIgnored private var logStart: TimeInterval = 0
     private var testMarker: URL {
-        FileManager.default.temporaryDirectory.appendingPathComponent("wg25-selftest")
+        FileManager.default.temporaryDirectory.appendingPathComponent("wg26-selftest")
     }
 
     private func inspectInterfaces() -> String {
@@ -477,9 +500,11 @@ final class ProbeModel {
     }
 
     func updatePairLink() {
+        readPublication()
         defer { readExchange(); recordPairState() }
         if loopCheck == "等待自检", let result = try? Data(contentsOf: testMarker), result.count == 2 {
-            loopCheck = "IPv4 \(result[0] == 1 ? "通过" : "未通过") · IPv6 \(result[1] == 1 ? "通过" : "未通过")"
+            if nativeMode { loopCheck = result[1] == 1 ? "内部 IPv6 回环通过" : "内部 IPv6 回环未通过" }
+            else { loopCheck = "IPv4 \(result[0] == 1 ? "通过" : "未通过") · IPv6 \(result[1] == 1 ? "通过" : "未通过")" }
         }
         guard let text = try? String(contentsOf: pairMarker, encoding: .utf8) else { return }
         var events: [String] = []
@@ -503,13 +528,17 @@ final class ProbeModel {
     }
 
     var pairReport: String {
-        "注册 · \(pairWindow.registration)\n后台 · \(pairWindow.status) / \(pairLease)\(lastPairBackground)\n本机自检 · \(loopCheck)\n\(networkCheck)\n连接 · \(pairLink)\n握手 · \(exchange)\n配对 · \(pairStage)"
+        let mode = nativeMode ? "原生监听" : "原监听"
+        let last = listenerEvents.last ?? "暂无原生连接事件"
+        let front = nativeMode ? "\n原生 · \(last)" : ""
+        return "\(mode) · \(publishedCheck)\(front)\n注册 · \(pairWindow.registration)\n后台 · \(pairWindow.status) / \(pairLease)\(lastPairBackground)\n本机自检 · \(loopCheck)\n\(networkCheck)\n连接 · \(pairLink)\n握手 · \(exchange)\n配对 · \(pairStage)"
     }
 
     var pairingLog: String {
-        var lines = ["WG2.5 · \(WG2Path.saved.title) · iOS \(UIDevice.current.systemVersion)", pairReport, "应用事件（从配对开始）"]
+        var lines = ["WG2.6 · \(WG2Path.saved.title) · iOS \(UIDevice.current.systemVersion)", pairReport, "应用事件（从配对开始）"]
         lines += pairingHistory
-        lines += ["端口事件（从监听开始）"] + socketHistory
+        if nativeMode { lines += ["原生事件（从启动监听器开始）"] + listenerEvents }
+        lines += ["配对服务端口事件（从内部监听开始）"] + socketHistory
         lines += ["握手事件（从读取请求开始）"] + exchangeHistory
         return lines.joined(separator:"\n")
     }
@@ -656,7 +685,15 @@ final class ProbeModel {
         guard !Task.isCancelled, canStart else { return }
         pairedNow = false
         justPairedDevice = nil
-        pairHost = "WG2.5-" + String(UUID().uuidString.prefix(4))
+        nativeMode = !UserDefaults.standard.bool(forKey: "wg26.legacy")
+        pairHost = (nativeMode ? "WG2.6-N" : "WG2.6-R") + String(UUID().uuidString.prefix(4))
+        let prefs = UserDefaults.standard
+        prefs.set(pairHost, forKey:"wg26.attempt")
+        for name in ["bound","published","resolved","previous","events"] {
+            prefs.removeObject(forKey:"wg26." + name)
+        }
+        listenerEvents = []
+        publishedCheck = "等待发布"
         initialized = false
         client = nil
         await configureClient(discover: false)

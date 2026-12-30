@@ -74,7 +74,7 @@ patch('Vendor/idevice/idevice/src/remote_pairing/responder.rs', [
 ('    pub fn new_code() -> Zeroizing<String> {','''    fn wg25_event(&self, label: &'static str) {
         use std::io::Write as _;
         let Some(start) = self.wg25_start else { return };
-        let path = std::env::temp_dir().join("wg25-handshake");
+        let path = std::env::temp_dir().join("wg26-handshake");
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
             let _ = writeln!(f, "{} {}", start.elapsed().as_millis(), label);
         }
@@ -101,8 +101,17 @@ patch('Vendor/idevice/idevice/src/remote_pairing/responder.rs', [
         deliver_pin_before_m2(pin.to_string(), pin_callback, || self.send_pairing_tlv(&m2)).await?;
         self.wg25_event("setup_written");''')])
 patch('Rust/DeviceHubFFI/src/protocol.rs',[
+('    let listener = bind_pairing_listener(operation.requested_port)?;', '''    let relay = operation.display_name.starts_with("WG2.6-N");
+    let listener = wg26_bind(operation.requested_port, relay)?;'''),
+('fn bind_pairing_listener(port: u16) -> Result<TcpListener, PublicFailure> {','''#[cfg(test)]
+fn bind_pairing_listener(port: u16) -> Result<TcpListener, PublicFailure> {
+    wg26_bind(port, false)
+}
+
+fn wg26_bind(port: u16, relay: bool) -> Result<TcpListener, PublicFailure> {'''),
+('SocketAddrV6::new(Ipv6Addr::UNSPECIFIED, port, 0, 0)','SocketAddrV6::new(if relay { Ipv6Addr::LOCALHOST } else { Ipv6Addr::UNSPECIFIED }, port, 0, 0)'),
 ('    let (stream, _) = listener.accept().await.map_err(|_| {','''    // Only anonymous milestones cross into the app sandbox. Never store payloads.
-    let marker = std::env::temp_dir().join("wg25-pair-stage");
+    let marker = std::env::temp_dir().join("wg26-pair-stage");
     let started = std::time::Instant::now();
     let mut history = String::new();
     let mut mark = |stage: &[u8]| {
@@ -169,6 +178,7 @@ async fn read_probe_frame(
     // Accept and discard each test connection before the real pairing loop.
     let mut tests = [false; 2];
     for (idx, addr) in ["127.0.0.1", "::1"].iter().enumerate() {
+        if relay && idx == 0 { continue; }
         let probe = async {
             let tx = TcpStream::connect((*addr, port)).await.ok()?;
             let local = tx.local_addr().ok()?;
@@ -177,7 +187,7 @@ async fn read_probe_frame(
         };
         tests[idx] = matches!(tokio::time::timeout(Duration::from_millis(850), probe).await, Ok(Some(true)));
     }
-    let _ = std::fs::write(std::env::temp_dir().join("wg25-selftest"), [tests[0] as u8, tests[1] as u8]);
+    let _ = std::fs::write(std::env::temp_dir().join("wg26-selftest"), [tests[0] as u8, tests[1] as u8]);
     emitter.listener_ready(port)?;
     let code = PairableHost::<RpPairingSocket<TcpStream>>::new_code();
     emitter.pairing_code(code.to_string())?;'''),
