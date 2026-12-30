@@ -4,7 +4,7 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: xcode-27
+    runs-on: macos-26-intel
     timeout-minutes: 22
     steps:
       - uses: actions/checkout@v4
@@ -28,6 +28,7 @@ jobs:
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - name: Test local route plan
         run: cat Runtime/Sources/PhoneProbeRouting/LocalPortPlan.swift Scripts/test-local-plan.swift | swift -
+      - run: python3 Scripts/try-older-sdk.py
       - name: Build unsigned device app
         run: sed '/^swift test/,$d' Scripts/build-macos.sh > Scripts/wg-build.sh && bash Scripts/wg-build.sh
       - uses: actions/upload-artifact@v4
