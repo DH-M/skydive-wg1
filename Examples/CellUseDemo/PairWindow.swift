@@ -44,7 +44,7 @@ final class PairWindow {
         }
         guard registered else { identifier = nil; status = "注册被拒绝"; return }
         status = "正在申请"
-        let request = BGContinuedProcessingTaskRequest(identifier: id, title: "Skydive WG2.2", subtitle: "正在配对这台 iPhone")
+        let request = BGContinuedProcessingTaskRequest(identifier: id, title: "Skydive WG2.3", subtitle: "正在配对这台 iPhone")
         request.strategy = .fail
         Task { [weak self] in
             guard self?.identifier == id else { return }

@@ -392,12 +392,14 @@ final class ProbeModel {
     }
 
     let pairWindow = PairWindow()
-    private(set) var pairHost = "Skydive WG2.2"
+    private(set) var pairHost = "Skydive WG2.3"
     private(set) var pairStage = "正在准备"
     private(set) var pairLink = "准备监听"
+    private(set) var lastPairBackground = ""
+    @ObservationIgnored private var pairBackgroundStart: TimeInterval?
     private(set) var pairLease = "未切到后台"
     private var pairMarker: URL {
-        FileManager.default.temporaryDirectory.appendingPathComponent("wg22-pair-stage")
+        FileManager.default.temporaryDirectory.appendingPathComponent("wg23-pair-stage")
     }
 
     func updatePairLink() {
@@ -412,7 +414,7 @@ final class ProbeModel {
     }
 
     var pairReport: String {
-        "后台 · \(pairWindow.status) / \(pairLease)\n连接 · \(pairLink)\n配对 · \(pairStage)"
+        "后台 · \(pairWindow.status) / \(pairLease)\(lastPairBackground)\n连接 · \(pairLink)\n配对 · \(pairStage)"
     }
 
     private(set) var pairCodeIssued = false
@@ -490,12 +492,74 @@ final class ProbeModel {
         }
     }
 
+    private(set) var resetStatus = ""
+    private(set) var resettingPairing = false
+
+    // Only the explicit, confirmed reset path may remove this app's pairing vault.
+    func resetLocalPairing() async -> Bool {
+        guard !resettingPairing, !closing, !pairing, !connecting, !hasSession,
+              agentRun?.active != true, !applyingRoute else {
+            resetStatus = "请先结束会话并断开连接。"
+            return false
+        }
+        guard let bundle = Bundle.main.bundleIdentifier,
+              bundle.lowercased().contains(".wg2"),
+              !bundle.lowercased().contains(".wg1") else {
+            resetStatus = "未识别到 WG2 应用标识，未清除任何记录。"
+            return false
+        }
+        resettingPairing = true
+        defer { resettingPairing = false }
+        resetStatus = ""
+        await stop()
+        guard !Task.isCancelled else { return false }
+        localConnection.disconnect()
+        initialized = false
+        client = nil
+        devices = []
+        pairedNow = false
+        justPairedDevice = nil
+        advertising = false
+        pairCodeIssued = false
+        pairExpired = false
+        try? FileManager.default.removeItem(at: pairMarker)
+        let vault = KeychainItemDescriptor.pairingVault(service: bundle + ".pairing")
+        do {
+            try SecurityKeychainDriver().delete(vault)
+        } catch {
+            resetStatus = "未能清除 WG2 的配对记录。请解锁手机后重试。"
+            return false
+        }
+        UserDefaults.standard.removeObject(forKey: "glide.lastPhone")
+        UserDefaults.standard.set(false, forKey: "glide.connectedOnce")
+        routeMode = WG2Path.saved.mode
+        vpnPeer = "10.7.0.1"
+        do {
+            let persistence = PairingPersistenceClient.live(descriptor: vault)
+            _ = try await persistence.loadOrCreateControllerIdentity()
+            let records = try await persistence.pairingRecords()
+            guard records.isEmpty else {
+                resetStatus = "仍检测到配对记录，已暂停。"
+                return false
+            }
+        } catch {
+            resetStatus = "旧记录已清除，但无法创建新的配对身份。"
+            return false
+        }
+        resetStatus = "新身份已创建，旧记录已清除"
+        await configureClient(discover: false)
+        if !initialized { resetStatus = "身份已重建，请重试启动配对服务。" }
+        return initialized
+    }
+
     func startPairing() async {
         guard canStart else { return }
         discoveryStoppedByUser = true
         await availability.stop()
         guard !Task.isCancelled, canStart else { return }
-        pairHost = "WG2.2-" + String(UUID().uuidString.prefix(4))
+        pairedNow = false
+        justPairedDevice = nil
+        pairHost = "WG2.3-" + String(UUID().uuidString.prefix(4))
         initialized = false
         client = nil
         await configureClient(discover: false)
@@ -504,12 +568,12 @@ final class ProbeModel {
         try? FileManager.default.removeItem(at: pairMarker)
         pairLink = "准备监听"
         pairLease = "尚未进入后台"
+        lastPairBackground = ""
+        pairBackgroundStart = nil
         pairCodeIssued = false
         pairExpired = false
         pairStarted = Date()
         pairStage = "等待发布"
-        pairedNow = false
-        justPairedDevice = nil
         advertising = false
         pairing = true
         evidence.stage(.pairing, generation: evidence.generation)
@@ -853,6 +917,7 @@ final class ProbeModel {
             if let started = backgroundStartedAt { agentRun?.beginBackground(at: started) }
             evidence.stage(.background, generation: evidence.generation)
             if pairing {
+                if pairBackgroundStart == nil { pairBackgroundStart = ProcessInfo.processInfo.systemUptime }
                 beginBackgroundLease()
                 pairLease = backgroundLease == .invalid ? "短时申请失败" : "短时许可已取得"
             } else if !streamingAudio && (!extendedRun || !continuedWork.running) { beginBackgroundLease() }
@@ -861,6 +926,11 @@ final class ProbeModel {
             if returnedFromBackground { stopSequence("returnedToForegroundBeforeCompletion") }
             if returnedFromBackground, selectedGate.armed { disarmSelectedTap(status: "returnedBeforeTap") }
             if calculator.commandSubmitted && !calculator.resultVerified { calculator.status = "returnedBeforeVerification" }
+            if returnedFromBackground, let entered = pairBackgroundStart {
+                let seconds = Int(max(0, ProcessInfo.processInfo.systemUptime - entered))
+                lastPairBackground = " · 离开应用 \(seconds) 秒"
+                pairBackgroundStart = nil
+            }
             if pairing && returnedFromBackground {
                 updatePairLink()
                 if backgroundLease != .invalid { pairLease = "已返回前台" }

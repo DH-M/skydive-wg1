@@ -64,7 +64,7 @@ patch('Vendor/idevice/idevice/src/remote_pairing/responder.rs', [
 ('deliver_pin_before_m2(pin, pin_callback,','deliver_pin_before_m2(pin.to_string(), pin_callback,')])
 patch('Rust/DeviceHubFFI/src/protocol.rs',[
 ('    let (stream, _) = listener.accept().await.map_err(|_| {','''    // Only anonymous milestones cross into the app sandbox. Never store payloads.
-    let marker = std::env::temp_dir().join("wg22-pair-stage");
+    let marker = std::env::temp_dir().join("wg23-pair-stage");
     let mark = |stage: &[u8]| { let _ = std::fs::write(&marker, stage); };
     mark(b"listen");
     let mut pending = tokio::task::JoinSet::<Option<TcpStream>>::new();

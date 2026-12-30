@@ -16,6 +16,8 @@ struct PhoneSetup: View {
     @State private var tools = false
     @State private var selectedPath = WG2Path.saved
     @State private var wgReport = ""
+    @State private var confirmReset = false
+    @State private var freshPair = false
 
     enum Stage {
         case welcome, starting, pair, pairing, choose, finding, ready, failed
@@ -98,6 +100,12 @@ struct PhoneSetup: View {
                     Text(wgReport).font(.footnote).textSelection(.enabled).card()
                 }
                 instructions
+                if !busy && !model.hasSession && !model.closing && !model.resettingPairing {
+                    Button("重置 WG2 配对", role: .destructive) { confirmReset = true }
+                        .buttonStyle(.bordered)
+                    Text("在系统里删除过配对设备，且重新配对一直转圈时使用。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
             }.padding(.horizontal,24).padding(.vertical,20).frame(maxWidth:.infinity)
         }
         .background(LinearGradient(colors:[Color(red:0.9,green:0.95,blue:1),.white],startPoint:.top,endPoint:.bottom).ignoresSafeArea())
@@ -107,7 +115,7 @@ struct PhoneSetup: View {
                     .padding(.horizontal,24).padding(.vertical,12)
             }
         }
-        .navigationTitle("手机设置 · WG2.2").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("手机设置 · WG2.3").navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement:.cancellationAction) {
                 Button(busy || stage == .choose ? "取消" : "关闭") {
@@ -132,6 +140,12 @@ struct PhoneSetup: View {
             }
         }
         .interactiveDismissDisabled(busy)
+        .alert("重置 WG2 的本机配对？", isPresented: $confirmReset) {
+            Button("取消", role: .cancel) {}
+            Button("清除并重新配对", role: .destructive) { resetAndPair() }
+        } message: {
+            Text("这会永久清除本应用的所有 WG2 配对记录和旧配对身份，立即生成新身份。不会清除 WG1、GPT 登录或系统设置。请先打开开发者模式页面备用。")
+        }
         .onAppear {
             if model.phoneReady { stage = .ready }
             else if model.localConnection.status == .connected && model.initialized && !model.hasSession {
@@ -163,6 +177,9 @@ struct PhoneSetup: View {
             }.card()
         case .pair, .pairing:
             if let code = model.pairingCode, stage == .pairing {
+                if freshPair {
+                    Text(model.resetStatus).font(.footnote).foregroundStyle(.secondary)
+                }
                 Text(model.pairHost).font(.headline.monospaced())
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     let left = max(0, 120 - Int(context.date.timeIntervalSince(model.pairStarted)))
@@ -245,7 +262,24 @@ struct PhoneSetup: View {
         work = Task { await model.stop() }
     }
 
+    private func resetAndPair() {
+        work?.cancel()
+        UserDefaults.standard.set(selectedPath.rawValue, forKey: WG2Path.key)
+        stage = .starting
+        wgReport = ""
+        freshPair = false
+        work = Task {
+            let ready = await model.resetLocalPairing()
+            guard !Task.isCancelled else { return }
+            guard ready else { fail(model.resetStatus); return }
+            returning = false
+            freshPair = true
+            pair()
+        }
+    }
+
     private func begin(forcePair:Bool = false) {
+        freshPair = false
         UserDefaults.standard.set(selectedPath.rawValue, forKey: WG2Path.key)
         wgReport = ""
         stage = .starting
@@ -301,6 +335,23 @@ struct PhoneSetup: View {
                 let reason = model.pairExpired ? "后台时间已到或任务被取消" : "配对中断"
                 fail("\(reason) · \(model.pairStage)。请提前打开开发者模式页面，重新开始后只选新配对码上方的设备名。",pair:true)
                 return
+            }
+            // During recovery, start the control tunnel only after native pairing succeeds.
+            if freshPair {
+                stage = .finding
+                while model.backgrounded {
+                    do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
+                }
+                guard !Task.isCancelled else { return }
+                do { try await model.localConnection.connect(peer: model.vpnPeer) }
+                catch {
+                    if !Task.isCancelled {
+                        fail("配对已保存。请检查控制路径和 WireGuard 隧道后点重试，无需重置。")
+                    }
+                    return
+                }
+                guard !Task.isCancelled else { return }
+                freshPair = false
             }
             model.startDiscovery()
             await find(selected)
