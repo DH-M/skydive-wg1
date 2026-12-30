@@ -20,17 +20,19 @@ final class PairWindow {
     func prepare() {
         guard registeredID == nil, let bundle = Bundle.main.bundleIdentifier else { return }
         let allowed = Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String] ?? []
-        guard let declared = allowed.first(where: { $0.hasSuffix(".pair24") }) else {
+        guard let declared = allowed.first(where: { $0.hasSuffix(".pair25") }) else {
             registration = "缺少固定任务声明"
             return
         }
-        let changed = declared != bundle + ".pair24"
+        let changed = declared != bundle + ".pair25"
         let prefix = changed ? "签名标识有变化" : "签名标识匹配"
-        let alternate = bundle + ".probe.pair24"
+        let signed = bundle + ".pair25"
         var candidates = [declared]
-        if allowed.contains(where: { $0.hasSuffix(".*") && alternate.hasPrefix(String($0.dropLast())) }) {
-            candidates.append(alternate)
+        if changed && allowed.contains(where: { $0.hasSuffix(".*") && signed.hasPrefix(String($0.dropLast())) }) {
+            candidates.insert(signed, at: 0)
         }
+        let modes = Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String] ?? []
+        let check = modes.contains("processing") ? " · 已声明处理模式" : " · 缺少处理模式"
         for id in candidates {
             let accepted = BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: .main) { [weak self] task in
                 MainActor.assumeIsolated {
@@ -57,11 +59,11 @@ final class PairWindow {
             }
             if accepted {
                 registeredID = id
-                registration = prefix + (id == declared ? " · 固定注册成功" : " · 备用注册成功")
+                registration = prefix + (id == signed ? " · 签名标识注册成功" : " · 原声明注册成功") + check
                 return
             }
         }
-        registration = prefix + (candidates.count == 2 ? " · 两次注册均被拒绝" : " · 固定注册被拒绝")
+        registration = prefix + (candidates.count == 2 ? " · 两次注册均被拒绝" : " · 固定注册被拒绝") + check
     }
 
     func start(expired: @escaping @MainActor () -> Void) {
@@ -73,7 +75,7 @@ final class PairWindow {
         onExpire = expired
         identifier = id
         status = "正在申请"
-        let request = BGContinuedProcessingTaskRequest(identifier: id, title: "Skydive WG2.4", subtitle: "正在配对这台 iPhone")
+        let request = BGContinuedProcessingTaskRequest(identifier: id, title: "Skydive WG2.5", subtitle: "正在配对这台 iPhone")
         request.strategy = .fail
         Task { [weak self] in
             guard self?.run == token else { return }

@@ -62,9 +62,47 @@ patch('Vendor/idevice/idevice/src/remote_pairing/responder.rs', [
     pub fn new(inner: R, host_info: PairableHostInfo) -> Self {'''),
 ('let pin = format!("{:06}", rand::rng().random_range(0..1_000_000));','let pin = self.pending_code.take().unwrap_or_else(Self::new_code);'),
 ('deliver_pin_before_m2(pin, pin_callback,','deliver_pin_before_m2(pin.to_string(), pin_callback,')])
+# Only record constant event labels and elapsed time, never protocol data.
+patch('Vendor/idevice/idevice/src/remote_pairing/responder.rs', [
+('    async fn handshake(&mut self) -> Result<(), IdeviceError> {','''    async fn handshake(&mut self) -> Result<(), IdeviceError> {
+        self.wg25_start = Some(std::time::Instant::now());
+        self.wg25_event("read");'''),
+('    pending_code: Option<Zeroizing<String>>,','''    wg25_start: Option<std::time::Instant>,
+    pending_code: Option<Zeroizing<String>>,'''),
+('            pending_code: None,','''            wg25_start: None,
+            pending_code: None,'''),
+('    pub fn new_code() -> Zeroizing<String> {','''    fn wg25_event(&self, label: &'static str) {
+        use std::io::Write as _;
+        let Some(start) = self.wg25_start else { return };
+        let path = std::env::temp_dir().join("wg25-handshake");
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+            let _ = writeln!(f, "{} {}", start.elapsed().as_millis(), label);
+        }
+    }
+
+    pub fn new_code() -> Zeroizing<String> {'''),
+('        self.handshake().await?;','''        if let Err(err) = self.handshake().await {
+            self.wg25_event("handshake_error");
+            return Err(err);
+        }'''),
+('        let request = self.inner.recv_plain().await?;','''        let request = self.inner.recv_plain().await?;
+        self.wg25_event("decoded");'''),
+('            return Err(IdeviceError::UnexpectedResponse(\n                "device requested pair-verify; only device-initiated pair-setup is supported"','''            self.wg25_event("verify_requested");
+            return Err(IdeviceError::UnexpectedResponse(
+                "device requested pair-verify; only device-initiated pair-setup is supported"'''),
+('        self.send_plain(response).await','''        self.wg25_event("writing");
+        let result = self.send_plain(response).await;
+        self.wg25_event(if result.is_ok() { "written" } else { "write_error" });
+        result'''),
+('        let m1 = self.recv_pairing_tlv().await?;','''        self.wg25_event("setup_wait");
+        let m1 = self.recv_pairing_tlv().await?;
+        self.wg25_event("setup_read");'''),
+('        deliver_pin_before_m2(pin.to_string(), pin_callback, || self.send_pairing_tlv(&m2)).await?;','''        self.wg25_event("callback");
+        deliver_pin_before_m2(pin.to_string(), pin_callback, || self.send_pairing_tlv(&m2)).await?;
+        self.wg25_event("setup_written");''')])
 patch('Rust/DeviceHubFFI/src/protocol.rs',[
 ('    let (stream, _) = listener.accept().await.map_err(|_| {','''    // Only anonymous milestones cross into the app sandbox. Never store payloads.
-    let marker = std::env::temp_dir().join("wg24-pair-stage");
+    let marker = std::env::temp_dir().join("wg25-pair-stage");
     let started = std::time::Instant::now();
     let mut history = String::new();
     let mut mark = |stage: &[u8]| {
@@ -139,7 +177,7 @@ async fn read_probe_frame(
         };
         tests[idx] = matches!(tokio::time::timeout(Duration::from_millis(850), probe).await, Ok(Some(true)));
     }
-    let _ = std::fs::write(std::env::temp_dir().join("wg24-selftest"), [tests[0] as u8, tests[1] as u8]);
+    let _ = std::fs::write(std::env::temp_dir().join("wg25-selftest"), [tests[0] as u8, tests[1] as u8]);
     emitter.listener_ready(port)?;
     let code = PairableHost::<RpPairingSocket<TcpStream>>::new_code();
     emitter.pairing_code(code.to_string())?;'''),

@@ -393,24 +393,58 @@ final class ProbeModel {
     }
 
     let pairWindow = PairWindow.shared
-    private(set) var pairHost = "Skydive WG2.4"
+    private(set) var pairHost = "Skydive WG2.5"
     private(set) var pairStage = "正在准备"
     private(set) var pairLink = "准备监听"
     private(set) var lastPairBackground = ""
     @ObservationIgnored private var pairBackgroundStart: TimeInterval?
     private(set) var pairLease = "未切到后台"
     private var pairMarker: URL {
-        FileManager.default.temporaryDirectory.appendingPathComponent("wg24-pair-stage")
+        FileManager.default.temporaryDirectory.appendingPathComponent("wg25-pair-stage")
     }
 
     private(set) var pairingHistory: [String] = []
     private(set) var networkCheck = ""
     private(set) var loopCheck = "等待自检"
     private(set) var socketHistory: [String] = []
+    private(set) var exchangeHistory: [String] = []
+    private(set) var exchange = "等待连接"
+    private var exchangeMarker: URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("wg25-handshake")
+    }
+
+    private func readExchange() {
+        guard let text = try? String(contentsOf: exchangeMarker, encoding: .utf8) else { return }
+        var lines: [String] = []
+        var last = ""
+        for row in text.split(separator: "\n").suffix(24) {
+            let parts = row.split(separator: " ")
+            guard parts.count == 2, let ms = Int(parts[0]) else { continue }
+            let label: String
+            switch parts[1] {
+            case "read": label = "正在读握手请求"
+            case "decoded": label = "首条请求已读完并解码"
+            case "verify_requested": label = "系统请求验证已有配对"
+            case "writing": label = "正在写入握手响应"
+            case "written": label = "握手响应写入完成"
+            case "write_error": label = "握手响应写入失败"
+            case "handshake_error": label = "握手失败"
+            case "setup_wait": label = "已写入握手响应，等待配对请求"
+            case "setup_read": label = "收到配对请求"
+            case "callback": label = "准备通知应用显示配对码"
+            case "setup_written": label = "配对响应已写入，等待系统下一步"
+            default: continue
+            }
+            if !(parts[1] == "handshake_error" && !last.isEmpty) { last = label }
+            lines.append("+\(ms) ms  \(label)")
+        }
+        if !last.isEmpty && last != exchange { exchange = last }
+        if lines != exchangeHistory { exchangeHistory = lines }
+    }
     @ObservationIgnored private var previousSummary = ""
     @ObservationIgnored private var logStart: TimeInterval = 0
     private var testMarker: URL {
-        FileManager.default.temporaryDirectory.appendingPathComponent("wg24-selftest")
+        FileManager.default.temporaryDirectory.appendingPathComponent("wg25-selftest")
     }
 
     private func inspectInterfaces() -> String {
@@ -434,7 +468,7 @@ final class ProbeModel {
 
     private func recordPairState() {
         guard logStart > 0 else { return }
-        let current = "\(pairWindow.status) / \(pairLease) / \(pairStage) / \(pairLink)"
+        let current = "\(pairWindow.status) / \(pairLease) / \(pairStage) / \(pairLink) / \(exchange)"
         guard current != previousSummary else { return }
         previousSummary = current
         let ms = Int((ProcessInfo.processInfo.systemUptime - logStart) * 1000)
@@ -443,7 +477,7 @@ final class ProbeModel {
     }
 
     func updatePairLink() {
-        defer { recordPairState() }
+        defer { readExchange(); recordPairState() }
         if loopCheck == "等待自检", let result = try? Data(contentsOf: testMarker), result.count == 2 {
             loopCheck = "IPv4 \(result[0] == 1 ? "通过" : "未通过") · IPv6 \(result[1] == 1 ? "通过" : "未通过")"
         }
@@ -458,7 +492,7 @@ final class ProbeModel {
             case "listen": event = "监听中，尚无连接"
             case "tcp": event = "TCP 已连接，等待数据"
             case "idle": event = "有连接未发数据或已断开"
-            case "data": event = "已收到首批数据"
+            case "data": event = "端口有数据可读"
             default: continue
             }
             events.append("+\(ms) ms  \(event)")
@@ -469,11 +503,15 @@ final class ProbeModel {
     }
 
     var pairReport: String {
-        "注册 · \(pairWindow.registration)\n后台 · \(pairWindow.status) / \(pairLease)\(lastPairBackground)\n本机自检 · \(loopCheck)\n\(networkCheck)\n连接 · \(pairLink)\n配对 · \(pairStage)"
+        "注册 · \(pairWindow.registration)\n后台 · \(pairWindow.status) / \(pairLease)\(lastPairBackground)\n本机自检 · \(loopCheck)\n\(networkCheck)\n连接 · \(pairLink)\n握手 · \(exchange)\n配对 · \(pairStage)"
     }
 
     var pairingLog: String {
-        (["WG2.4 · \(WG2Path.saved.title) · iOS \(UIDevice.current.systemVersion)", pairReport, "应用事件（从配对开始）"] + pairingHistory + ["端口事件（从监听开始）"] + socketHistory).joined(separator:"\n")
+        var lines = ["WG2.5 · \(WG2Path.saved.title) · iOS \(UIDevice.current.systemVersion)", pairReport, "应用事件（从配对开始）"]
+        lines += pairingHistory
+        lines += ["端口事件（从监听开始）"] + socketHistory
+        lines += ["握手事件（从读取请求开始）"] + exchangeHistory
+        return lines.joined(separator:"\n")
     }
 
     private(set) var pairCodeIssued = false
@@ -618,7 +656,7 @@ final class ProbeModel {
         guard !Task.isCancelled, canStart else { return }
         pairedNow = false
         justPairedDevice = nil
-        pairHost = "WG2.4-" + String(UUID().uuidString.prefix(4))
+        pairHost = "WG2.5-" + String(UUID().uuidString.prefix(4))
         initialized = false
         client = nil
         await configureClient(discover: false)
@@ -630,6 +668,9 @@ final class ProbeModel {
         networkCheck = inspectInterfaces()
         pairingHistory = []
         socketHistory = []
+        try? FileManager.default.removeItem(at: exchangeMarker)
+        exchangeHistory = []
+        exchange = "等待连接"
         previousSummary = ""
         logStart = ProcessInfo.processInfo.systemUptime
         pairLink = "准备监听"
@@ -679,7 +720,7 @@ final class ProbeModel {
                         let repeated = pairingCode == code.displayValue
                         pairCodeIssued = true
                         pairingCode = code.displayValue
-                        pairStage = repeated ? "已收到输入码请求" : "等待系统请求输入码"
+                        pairStage = repeated ? "已收到第二次配对码回调" : "已生成配对码，等待配对请求"
                         pairWindow.advance(repeated ? 2 : 1)
                         if repeated && backgrounded { await showPairingNotification(code.displayValue) }
                     case .saving:
@@ -700,7 +741,10 @@ final class ProbeModel {
                     }
                 }
             } catch {
-                if !Task.isCancelled, evidence.generation == generation { fail(error) }
+                if !Task.isCancelled, evidence.generation == generation {
+                    pairStage = "配对流程返回错误"
+                    fail(error)
+                }
             }
         }
     }
