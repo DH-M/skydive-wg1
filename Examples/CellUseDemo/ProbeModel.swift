@@ -335,6 +335,7 @@ final class ProbeModel {
     @ObservationIgnored private var eventsTask: Task<Void, Never>?
     @ObservationIgnored private var framesTask: Task<Void, Never>?
     @ObservationIgnored private var probeTask: Task<Void, Never>?
+    @ObservationIgnored private var leaseToken = UUID()
     @ObservationIgnored private var backgroundLease: UIBackgroundTaskIdentifier = .invalid
     @ObservationIgnored private var pendingTargetActivation = false
     @ObservationIgnored private var probeDeadline: Date?
@@ -391,8 +392,29 @@ final class ProbeModel {
     }
 
     let pairWindow = PairWindow()
-    private(set) var pairHost = "Skydive WG2.1"
+    private(set) var pairHost = "Skydive WG2.2"
     private(set) var pairStage = "正在准备"
+    private(set) var pairLink = "准备监听"
+    private(set) var pairLease = "未切到后台"
+    private var pairMarker: URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("wg22-pair-stage")
+    }
+
+    func updatePairLink() {
+        guard let data = try? Data(contentsOf: pairMarker) else { return }
+        switch String(decoding: data, as: UTF8.self) {
+        case "listen": pairLink = "监听中，尚无连接"
+        case "tcp": pairLink = "TCP 已连接，等待数据"
+        case "idle": pairLink = "有连接未发数据或已断开"
+        case "data": pairLink = "已收到首批数据"
+        default: break
+        }
+    }
+
+    var pairReport: String {
+        "后台 · \(pairWindow.status) / \(pairLease)\n连接 · \(pairLink)\n配对 · \(pairStage)"
+    }
+
     private(set) var pairCodeIssued = false
     private(set) var pairExpired = false
     private(set) var pairStarted = Date()
@@ -473,12 +495,15 @@ final class ProbeModel {
         discoveryStoppedByUser = true
         await availability.stop()
         guard !Task.isCancelled, canStart else { return }
-        pairHost = "WG2.1-" + String(UUID().uuidString.prefix(4))
+        pairHost = "WG2.2-" + String(UUID().uuidString.prefix(4))
         initialized = false
         client = nil
         await configureClient(discover: false)
         guard !Task.isCancelled, canStart, let client else { return }
         newRun()
+        try? FileManager.default.removeItem(at: pairMarker)
+        pairLink = "准备监听"
+        pairLease = "尚未进入后台"
         pairCodeIssued = false
         pairExpired = false
         pairStarted = Date()
@@ -490,7 +515,6 @@ final class ProbeModel {
         evidence.stage(.pairing, generation: evidence.generation)
         message = "打开这台 iPhone 的「设置」→「隐私与安全性」→「开发者模式」，选择 Skydive。"
         let generation = evidence.generation
-        beginBackgroundLease()
         pairWindow.start { [weak self] in
             guard let self, self.pairing, self.evidence.generation == generation else { return }
             self.pairExpired = true
@@ -500,6 +524,7 @@ final class ProbeModel {
             guard let self else { return }
             defer {
                 if self.evidence.generation == generation {
+                    self.updatePairLink()
                     self.pairWindow.finish(self.pairedNow)
                     self.pairing = false
                     self.pairingCode = nil
@@ -516,6 +541,7 @@ final class ProbeModel {
                     switch event {
                     case .advertising:
                         advertising = true
+                        pairStage = "设备已发布"
                         message = "配对可被发现。请在这台 iPhone 的「设置」中打开开发者模式。"
                     case .waitingForCodeEntry(let code):
                         // First event displays the fresh code before leaving the app.
@@ -826,13 +852,20 @@ final class ProbeModel {
         if isBackground, hasSession || pairing || connecting {
             if let started = backgroundStartedAt { agentRun?.beginBackground(at: started) }
             evidence.stage(.background, generation: evidence.generation)
-            if !streamingAudio && (!extendedRun || !continuedWork.running) { beginBackgroundLease() }
+            if pairing {
+                beginBackgroundLease()
+                pairLease = backgroundLease == .invalid ? "短时申请失败" : "短时许可已取得"
+            } else if !streamingAudio && (!extendedRun || !continuedWork.running) { beginBackgroundLease() }
         } else if !isBackground {
             if returnedFromBackground { agentRun?.cancel("returnedToForeground") }
             if returnedFromBackground { stopSequence("returnedToForegroundBeforeCompletion") }
             if returnedFromBackground, selectedGate.armed { disarmSelectedTap(status: "returnedBeforeTap") }
             if calculator.commandSubmitted && !calculator.resultVerified { calculator.status = "returnedBeforeVerification" }
-            if !pairing { endBackgroundLease() }
+            if pairing && returnedFromBackground {
+                updatePairLink()
+                if backgroundLease != .invalid { pairLease = "已返回前台" }
+            }
+            endBackgroundLease()
             if !discoveryStoppedByUser { startDiscovery() }
         }
     }
@@ -1035,12 +1068,15 @@ final class ProbeModel {
     private func beginBackgroundLease() {
         guard backgroundLease == .invalid else { return }
         let generation = evidence.generation
+        let token = UUID()
+        leaseToken = token
         backgroundLease = UIApplication.shared.beginBackgroundTask(withName: "PhoneProbe") { [weak self] in
             Task { @MainActor in
-                guard let self, self.evidence.generation == generation else { return }
+                guard let self, self.leaseToken == token, self.evidence.generation == generation else { return }
                 self.endBackgroundLease()
                 self.recordLifecycle(.backgroundLeaseExpired)
                 if self.pairing {
+                    self.pairLease = "短时许可已到期"
                     if self.pairWindow.running { return }
                     self.pairExpired = true
                     self.pairingTask?.cancel()
@@ -1071,6 +1107,7 @@ final class ProbeModel {
 
     private func endBackgroundLease() {
         guard backgroundLease != .invalid else { return }
+        leaseToken = UUID()
         UIApplication.shared.endBackgroundTask(backgroundLease)
         backgroundLease = .invalid
     }

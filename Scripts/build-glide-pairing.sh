@@ -63,15 +63,35 @@ patch('Vendor/idevice/idevice/src/remote_pairing/responder.rs', [
 ('let pin = format!("{:06}", rand::rng().random_range(0..1_000_000));','let pin = self.pending_code.take().unwrap_or_else(Self::new_code);'),
 ('deliver_pin_before_m2(pin, pin_callback,','deliver_pin_before_m2(pin.to_string(), pin_callback,')])
 patch('Rust/DeviceHubFFI/src/protocol.rs',[
-('    let (stream, _) = listener.accept().await.map_err(|_| {','''    // A connection that never sends a request must not consume the pairing attempt.
+('    let (stream, _) = listener.accept().await.map_err(|_| {','''    // Only anonymous milestones cross into the app sandbox. Never store payloads.
+    let marker = std::env::temp_dir().join("wg22-pair-stage");
+    let mark = |stage: &[u8]| { let _ = std::fs::write(&marker, stage); };
+    mark(b"listen");
+    let mut pending = tokio::task::JoinSet::<Option<TcpStream>>::new();
     let stream = loop {
-        let (candidate, _) = listener.accept().await.map_err(|_| {'''),
-('    })?;\n    emitter.phase(DhConnectionPhase::Pairing, DhSessionState::Running)?;', '''        })?;
-        let mut first = [0u8; 1];
-        if matches!(tokio::time::timeout(Duration::from_millis(1200), candidate.peek(&mut first)).await, Ok(Ok(1))) {
-            break candidate;
+        tokio::select! {
+            result = pending.join_next(), if !pending.is_empty() => {
+                if let Some(Ok(Some(ready))) = result {
+                    mark(b"data");
+                    break ready;
+                }
+                mark(b"idle");
+            }
+            incoming = listener.accept(), if pending.len() < 4 => {
+                let (candidate, _) = incoming.map_err(|_| {'''),
+('    })?;\n    emitter.phase(DhConnectionPhase::Pairing, DhSessionState::Running)?;', '''                })?;
+                mark(b"tcp");
+                pending.spawn(async move {
+                    let mut first = [0u8; 1];
+                    match tokio::time::timeout(Duration::from_secs(8), candidate.peek(&mut first)).await {
+                        Ok(Ok(1)) => Some(candidate),
+                        _ => None,
+                    }
+                });
+            }
         }
     };
+    drop(pending);
     drop(listener);
     let _ = stream.set_nodelay(true);
     emitter.phase(DhConnectionPhase::Pairing, DhSessionState::Running)?;'''),

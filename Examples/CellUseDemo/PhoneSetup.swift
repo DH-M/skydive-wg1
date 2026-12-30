@@ -107,7 +107,7 @@ struct PhoneSetup: View {
                     .padding(.horizontal,24).padding(.vertical,12)
             }
         }
-        .navigationTitle("手机设置 · WG2.1").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("手机设置 · WG2.2").navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement:.cancellationAction) {
                 Button(busy || stage == .choose ? "取消" : "关闭") {
@@ -166,12 +166,14 @@ struct PhoneSetup: View {
                 Text(model.pairHost).font(.headline.monospaced())
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     let left = max(0, 120 - Int(context.date.timeIntervalSince(model.pairStarted)))
-                    Text("\(model.pairWindow.running ? "后台任务已启动" : "请立即切换设置") · 应用超时还剩 \(left) 秒")
+                    Text("请切换到设置 · 应用超时还剩 \(left) 秒")
                         .font(.caption).monospacedDigit()
                 }
                 Text(code).font(.system(size:40,weight:.bold,design:.monospaced))
                     .tracking(4).minimumScaleFactor(0.65).lineLimit(1)
                     .foregroundStyle(.blue).privacySensitive().card()
+                Text(model.pairReport).font(.footnote).textSelection(.enabled)
+                    .frame(maxWidth:.infinity,alignment:.leading).card()
             }
             VStack(spacing:18) {
                 item("1.circle.fill","打开「设置」","前往「隐私与安全性」→「开发者模式」。")
@@ -274,6 +276,7 @@ struct PhoneSetup: View {
 
     private func pair() {
         stage = .pairing
+        wgReport = ""
         guard model.canStart else { fail("请稍等片刻后重试。",pair:true); return }
         work = Task {
             await model.startPairing()
@@ -281,17 +284,20 @@ struct PhoneSetup: View {
             guard model.pairing || model.pairedNow else { fail("配对服务未启动，请重试。",pair:true); return }
             let start = model.pairStarted
             while model.pairing {
+                model.updatePairLink()
                 let limit: TimeInterval = model.pairCodeIssued ? 120 : 20
                 if Date().timeIntervalSince(start) > limit && !model.pairedNow {
                     await model.stop()
                     guard !Task.isCancelled else { return }
-                    fail("配对超时。请开启 Wi-Fi，重新开始以获取新配对码。",pair:true)
+                    wgReport = model.pairReport
+                    fail("应用等待超时。请查看下方配对进度。",pair:true)
                     return
                 }
                 do { try await Task.sleep(for:.milliseconds(250)) } catch { return }
             }
             guard !Task.isCancelled else { return }
             guard model.pairedNow, let selected = model.justPairedDevice else {
+                wgReport = model.pairReport
                 let reason = model.pairExpired ? "后台时间已到或任务被取消" : "配对中断"
                 fail("\(reason) · \(model.pairStage)。请提前打开开发者模式页面，重新开始后只选新配对码上方的设备名。",pair:true)
                 return
