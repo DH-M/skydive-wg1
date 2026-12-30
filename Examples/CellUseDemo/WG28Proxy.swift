@@ -8,7 +8,7 @@ struct WG28Node: Codable, Sendable {
     let Port: Int
     let Password: String
     let Sni: String
-    let Type: String
+    let `Type`: String
     let Network: String
     let Skip: Bool
 }
