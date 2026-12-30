@@ -12,3 +12,4 @@ int wg28Start(const char *);
 int wg28UDP(const char *, int, const char *);
 void wg28Reset(void);
 char *wg28Stats(void);
+void wg28StopMedia(void);

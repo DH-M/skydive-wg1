@@ -433,7 +433,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
         run?.cancel(); pump?.cancel(); run = nil; pump = nil
         events?.finish(); events = nil
         channel?.delegate = nil; channel?.close(); channel = nil
-        peer?.close(); peer = nil; device = nil; wg28Reset()
+        peer?.close(); peer = nil; device = nil; wg28StopMedia()
         callFactory = nil
         capture = nil
         try? AVAudioSession.sharedInstance().setPreferredInput(nil)

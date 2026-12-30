@@ -37,7 +37,7 @@ struct WG28Node: Codable, Sendable {
         name = node?.Name ?? ""
         failure = node != nil && port == 0
         if port > 0, let p = NWEndpoint.Port(rawValue:UInt16(port)) {
-            let proxy = ProxyConfiguration(httpCONNECTProxy:.hostPort(host:"127.0.0.1",port:p))
+            var proxy = ProxyConfiguration(httpCONNECTProxy:.hostPort(host:"127.0.0.1",port:p))
             proxy.allowFailover = false
             config.proxyConfigurations = [proxy]
         }
@@ -181,12 +181,12 @@ struct WG28Vault {
         if status == errSecItemNotFound {
             status = SecItemAdd(query.merging(attributes){ _,v in v } as CFDictionary,nil)
         }
-        guard status == errSecSuccess else { throw GlideError("请解锁手机以保存登录信息。") }
+        guard status == errSecSuccess else { throw GlideError("请解锁手机以保存节点。") }
     }
     func clear() throws {
         let status = SecItemDelete(query as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else {
-            throw GlideError("无法移除已保存的登录信息。请解锁 iPhone 后重试。")
+            throw GlideError("无法移除已保存的节点。请解锁 iPhone 后重试。")
         }
     }
 }
